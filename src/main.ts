@@ -1,4 +1,4 @@
-import { FuzzySuggestModal, Notice, PaneType, Plugin, TFile } from "obsidian";
+import { FuzzySuggestModal, Notice, PaneType, Plugin, TFile, TFolder } from "obsidian";
 import { BookCard } from "./card";
 import { BookData, toIsbn13 } from "./book";
 import { ExportModal, SavedExportModal } from "./export-modal";
@@ -6,8 +6,8 @@ import { FindModal } from "./find-modal";
 import { FormModal } from "./form";
 import { HUB, HubView } from "./hub";
 import { ImportModal } from "./import-modal";
-import type { Kind } from "./kinds";
-import { MAIN } from "./libraries";
+import { Kind, KIND, KINDS, toKind } from "./kinds";
+import { checkFolder, LibraryConfig, MAIN } from "./libraries";
 import { bookId, Library } from "./library";
 import { LibraryModal, SwitchModal } from "./library-modal";
 import type { LookupOptions } from "./lookup";
@@ -109,7 +109,8 @@ export default class RafPlugin extends Plugin {
         const id = bookId(before?.frontmatter);
         if (id && !library.books().has(id)) this.syncs.get(library.id)?.bookDeleted(id);
       }));
-      this.registerEvent(vault.on("rename", (file) => {
+      this.registerEvent(vault.on("rename", (file, before) => {
+        if (file instanceof TFolder) void this.follow(before, file.path);
         for (const library of this.libraries) {
           library.changed();
           if (!(file instanceof TFile)) continue;
@@ -140,7 +141,9 @@ export default class RafPlugin extends Plugin {
     Object.assign(this.settings, change);
     if (change.libraries) this.arrange(true);
     this.tidy();
-    await this.saveData(this.settings);
+    // Older versions, which may share this file, only know one library.
+    const { folder, templates } = this.settings.libraries[0];
+    await this.saveData({ ...this.settings, folder, templates });
   }
 
   /** Makes the libraries as the settings say. The ones that stay keep their state. */
@@ -167,6 +170,85 @@ export default class RafPlugin extends Plugin {
     }
     this.sync = this.syncs.get(MAIN) as Sync;
     if (running) this.sync.librariesChanged();
+  }
+
+  /** Changes a library. If it gets another folder, everything in it moves along. Returns how many notes moved. */
+  async change(next: LibraryConfig): Promise<number> {
+    const library = this.libraryById(next.id);
+    const { libraries } = this.settings;
+    const old = library?.folder ?? next.folder;
+    const save = () => this.save({ libraries: libraries.map((l) => (l.id === next.id ? next : l)) });
+    if (!library || old === next.folder) {
+      await save();
+      return 0;
+    }
+    checkFolder(next.folder, libraries.filter((l) => l.id !== next.id));
+    // Other devices must not take a half moved library for one that lost its notes.
+    const sync = this.syncs.get(next.id);
+    sync?.flush();
+    sync?.detach();
+    try {
+      await save();
+      return await library.moveFrom(old);
+    } finally {
+      library.changed();
+      sync?.attach();
+    }
+  }
+
+  /** Moves notes that no library has into this one. */
+  async gather(library: Library, folder: string): Promise<void> {
+    const sync = this.syncs.get(library.id);
+    sync?.flush();
+    sync?.detach();
+    try {
+      const n = await library.moveFrom(folder);
+      new Notice(`Moved ${n} note${n === 1 ? "" : "s"} to ${library.name}`);
+    } catch (e) {
+      console.error("Raf: could not move everything", folder, e);
+      new Notice(`Couldn't move everything: ${(e as Error).message}`);
+    } finally {
+      library.changed();
+      sync?.attach();
+    }
+  }
+
+  /** Goes back to a folder with notes, for a library that has none. */
+  async useFolder(library: Library, folder: string): Promise<void> {
+    const config = this.settings.libraries.find((l) => l.id === library.id);
+    try {
+      if (config) await this.change({ ...config, folder });
+      new Notice(`“${library.name}” is in ${folder} now`);
+    } catch (e) {
+      new Notice((e as Error).message);
+    }
+    await this.openLibrary(library);
+  }
+
+  /** Its folder, or one around it, was renamed in Obsidian. */
+  private async follow(before: string, now: string): Promise<void> {
+    for (const library of this.libraries) {
+      const old = library.folder;
+      if (old !== before && !old.startsWith(`${before}/`)) continue;
+      const folder = now + old.slice(before.length);
+      await this.save({ libraries: this.settings.libraries.map((l) => (l.id === library.id ? { ...l, folder } : l)) });
+      const files = this.app.vault.getFiles().filter((f) => library.contains(f));
+      await library.settle(old, new Map(files.map((f) => [old + f.path.slice(folder.length), f.path])));
+      library.changed();
+      for (const f of files) if (library.owns(f)) this.syncs.get(library.id)?.bookChanged(f);
+    }
+  }
+
+  /** Folders that look like a library but belong to none, because one was moved or removed. */
+  strays(): { folder: string; count: number }[] {
+    const all = new Map<string, number>();
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (this.libraries.some((l) => l.contains(file))) continue;
+      const kind = toKind(this.app.metadataCache.getFileCache(file)?.frontmatter?.type);
+      const [, folder, shelf] = file.path.match(/^(.+)\/([^/]+)\/[^/]+$/) ?? [];
+      if (kind && folder && KINDS.some((k) => KIND[k].many === shelf)) all.set(folder, (all.get(folder) ?? 0) + 1);
+    }
+    return [...all].map(([folder, count]) => ({ folder, count })).sort((a, b) => b.count - a.count);
   }
 
   /** The library in use: what was looked at or chosen last on this device. */

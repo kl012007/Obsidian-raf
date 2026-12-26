@@ -1,5 +1,5 @@
 import { FuzzySuggestModal, Modal, Notice, Setting } from "obsidian";
-import { checkFolder, checkName, folderFor, LibraryConfig, MAIN, newLibrary, Offer } from "./libraries";
+import { checkFolder, checkName, folderFor, LibraryConfig, MAIN, newLibrary } from "./libraries";
 import type { Library } from "./library";
 import type RafPlugin from "./main";
 
@@ -17,7 +17,7 @@ export function libraryPicker(el: HTMLElement, plugin: RafPlugin, changed: () =>
 
 /** Adds a library, or changes one. `offer` is one that another device has. */
 export class LibraryModal extends Modal {
-  constructor(private plugin: RafPlugin, private config: LibraryConfig | null, private done: () => void = () => {}, private offer?: Offer) {
+  constructor(private plugin: RafPlugin, private config: LibraryConfig | null, private done: () => void = () => {}, private offer?: { id?: string; name: string; folder?: string }) {
     super(plugin.app);
   }
 
@@ -27,9 +27,9 @@ export class LibraryModal extends Modal {
     const others = libraries.filter((l) => l !== config);
     this.setTitle(config ? "Change this library" : "New library");
     let name = config?.name ?? offer?.name ?? "";
-    let folder = config?.folder ?? folderFor(name);
+    let folder = config?.folder ?? offer?.folder ?? folderFor(name);
     let sync = config?.sync ?? true;
-    let own = !!config;
+    let own = !!(config ?? offer?.folder);
     if (!config) el.createEl("p", { cls: "setting-item-description", text: "It gets its own shelf, templates, search and duplicates. Nothing is mixed with your other libraries." });
     let place: HTMLInputElement | undefined;
     new Setting(el).setName("Name").addText((t) => {
@@ -42,7 +42,7 @@ export class LibraryModal extends Modal {
       t.inputEl.addEventListener("keydown", (e) => e.key === "Enter" && void save());
       window.setTimeout(() => t.inputEl.focus(), 0);
     });
-    new Setting(el).setName("Folder").setDesc(config ? "Where its notes and covers are kept. Changing it doesn't move existing notes." : "Where its notes and covers are kept.").addText((t) => {
+    new Setting(el).setName("Folder").setDesc(config ? "Where its notes and covers are kept. They move along when you change it." : "Where its notes and covers are kept.").addText((t) => {
       place = t.inputEl;
       t.setValue(folder).onChange((v) => {
         folder = v;
@@ -55,9 +55,10 @@ export class LibraryModal extends Modal {
       try {
         if (config) {
           const next = { ...config, name: checkName(name, others), folder: checkFolder(folder, others), sync };
-          await plugin.save({ libraries: libraries.map((l) => (l === config ? next : l)) });
+          const moved = await plugin.change(next);
+          if (next.folder !== config.folder) new Notice(moved ? `Moved ${moved} note${moved === 1 ? "" : "s"} to ${next.folder}` : `“${next.name}” is in ${next.folder} now`);
         } else {
-          const next = newLibrary(libraries, name, folder, { sync, ...(offer ? { id: offer.id } : {}) });
+          const next = newLibrary(libraries, name, folder, { sync, ...(offer?.id ? { id: offer.id } : {}) });
           await plugin.save({ libraries: [...libraries, next] });
           plugin.choose(next.id);
         }

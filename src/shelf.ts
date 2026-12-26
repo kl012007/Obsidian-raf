@@ -63,7 +63,7 @@ export class ShelfView extends BasesView {
     // Status groups follow the life of a book instead of the alphabet.
     if (groups.some((g) => KINDS.some((k) => KIND[k].statuses.includes(g.name)))) groups.sort((a, b) => byLife(a.name, b.name));
 
-    const now = JSON.stringify([this.names, this.library.id, spines, size, captions, groups.map((g) => [g.name, g.items.map((b) => ({ ...b, file: b.file.path }))])]);
+    const now = JSON.stringify([this.names, this.library.id, this.library.folder, spines, size, captions, groups.map((g) => [g.name, g.items.map((b) => ({ ...b, file: b.file.path }))])]);
     if (now === this.drawn) return; // Typing in a note updates the data without changing the shelf.
     this.drawn = now;
 
@@ -147,6 +147,18 @@ export class ShelfView extends BasesView {
       run();
     };
     const box = this.root.createDiv("raf-welcome");
+    const [stray] = this.plugin.strays();
+    if (stray && !this.library.entries().length) {
+      const { folder, count } = stray;
+      box.createDiv({ cls: "raf-welcome-title", text: `${count} item${count === 1 ? " is" : "s are"} in another folder` });
+      box.createEl("p", { text: `They are safe in “${folder}”, but this library looks in “${this.library.folder}”.` });
+      const back = box.createEl("button", { cls: "mod-cta", text: "Show them again" });
+      back.addEventListener("click", () => {
+        back.disabled = true;
+        void this.plugin.useFolder(this.library, folder);
+      });
+      return;
+    }
     box.createDiv({ cls: "raf-welcome-title", text: "Nothing on this shelf yet" });
     box.createEl("p", { text: "Scan the barcode on the back of a book, film or album, or find it by name." });
     const scan = box.createEl("button", { cls: "mod-cta", text: "Scan a barcode" });

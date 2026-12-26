@@ -79,6 +79,8 @@ Add one under **Libraries** in the settings, or with the command **New library**
 
 Commands, imports and exports use the library that you looked at last, and their windows let you change it. Removing a library in the settings never deletes its notes.
 
+If you change a library's folder in the settings, everything in it moves along. If you rename the folder in Obsidian, Raf follows. Should a library ever look in the wrong folder, its shelf says where the notes are, and **Show them again** brings them back. The settings list such folders too.
+
 Every device needs Raf 1.4 for this. Older versions keep syncing the first library.
 
 ## Search and duplicates

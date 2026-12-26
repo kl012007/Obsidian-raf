@@ -27,7 +27,13 @@ export class Vault {
     this.slow = slow;
     return result;
   }
-  adapter = { exists: async (p: string) => this.files.has(p) || this.folders.has(p) };
+  adapter = {
+    exists: async (p: string) => this.files.has(p) || this.folders.has(p),
+    list: async (p: string) => {
+      const under = (x: string) => x.slice(0, x.lastIndexOf("/")) === p;
+      return { files: [...this.files.keys()].filter(under), folders: [...this.folders].filter(under) };
+    },
+  };
   getMarkdownFiles = () => [...this.files.values()].map((f) => f.file).filter((f) => f.extension === "md");
   getAllLoadedFiles = (): TAbstractFile[] => [...this.files.values()].map((f) => f.file);
   getFileByPath = (p: string) => this.files.get(p)?.file ?? null;
@@ -71,6 +77,11 @@ export class Vault {
   };
   trash = async (f: TFile) => {
     await this.disk();
+    if ((f as TAbstractFile) instanceof TFolder) {
+      if ([...this.files.keys()].some((p) => p.startsWith(`${f.path}/`))) throw new Error("Deleted a folder with files in it");
+      for (const p of this.folders) if (p === f.path || p.startsWith(`${f.path}/`)) this.folders.delete(p);
+      return;
+    }
     this.files.delete(f.path);
     const before = this.cache.get(f) ?? null;
     this.cache.delete(f);
@@ -78,6 +89,13 @@ export class Vault {
   };
 
   rename(f: TFile, to: string): void {
+    if ((f as TAbstractFile) instanceof TFolder) {
+      const from = f.path;
+      const moved = (p: string) => (p === from || p.startsWith(`${from}/`) ? to + p.slice(from.length) : p);
+      this.folders = new Set([...this.folders].map(moved));
+      for (const file of this.getAllLoadedFiles()) if (moved(file.path) !== file.path) this.rename(file as TFile, moved(file.path));
+      return;
+    }
     const hit = this.files.get(f.path)!;
     this.files.delete(f.path);
     f.path = to;
@@ -195,7 +213,7 @@ export class Device {
     const { vault } = this;
     this.app = {
       vault,
-      metadataCache: { getFileCache: (f: TFile) => vault.cache.get(f) ?? null, getFirstLinkpathDest: (p: string) => vault.getFileByPath(p) },
+      metadataCache: { resolvedLinks: {}, getFileCache: (f: TFile) => vault.cache.get(f) ?? null, getFirstLinkpathDest: (p: string) => vault.getFileByPath(p) },
       fileManager: {
         trashFile: vault.trash,
         processFrontMatter: async (f: TFile, change: (fm: Record<string, unknown>) => void) =>
@@ -266,7 +284,7 @@ export class Device {
     return this.vault.files.get(path)?.data as string | undefined;
   }
   async write(path: string, text: string): Promise<void> {
-    this.vault.folders.add(path.slice(0, path.lastIndexOf("/")));
+    for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) this.vault.folders.add(path.slice(0, at));
     const file = this.vault.getFileByPath(path);
     if (file) await this.vault.process(file, () => text);
     else this.vault.index(await this.vault.now(() => this.vault.create(path, text)));

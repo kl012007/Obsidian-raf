@@ -28,6 +28,16 @@ export class RafSettingTab extends PluginSettingTab {
         .setDesc([`${n} item${n === 1 ? "" : "s"}`, `in ${config.folder}`, config.sync ? "" : "only on this device"].filter(Boolean).join(" · "))
         .addExtraButton((b) => b.setIcon("pencil").setTooltip("Change this library").onClick(() => new LibraryModal(plugin, config, redraw).open()));
     }
+    for (const { folder, count } of plugin.strays()) {
+      new Setting(el)
+        .setName(`${count} item${count === 1 ? "" : "s"} in ${folder}`)
+        .setDesc("No library uses this folder.")
+        .addButton((b) => b.setButtonText(`Move to ${library.name}`).onClick(() => {
+          b.setDisabled(true);
+          void plugin.gather(library, folder).then(redraw);
+        }))
+        .addButton((b) => b.setButtonText("Add as a library").onClick(() => new LibraryModal(plugin, null, redraw, { name: folder.split("/").pop() ?? folder, folder }).open()));
+    }
     for (const offer of sync.offers) {
       new Setting(el)
         .setName(offer.name)

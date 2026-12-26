@@ -185,3 +185,104 @@ describe("scanning for another device", () => {
     expect(a.notes()).toEqual([`Library/Books/Book ${X}.md`]);
   });
 });
+
+describe("moving a library to another folder", () => {
+  /** As the plugin does it: first the setting, then the files. */
+  const move = (d: Device, folder: string) => {
+    const old = d.library.folder;
+    d.settings.libraries = d.settings.libraries.map((l) => (l.id === "main" ? { ...l, folder } : l));
+    return run(d.library.moveFrom(old));
+  };
+  const cover = (folder: string) => `---\ntype: "book"\ntitle: "C"\nisbn: "${Y}"\ncover: "[[${folder}/Covers/c.jpg]]"\n---\nSee [[${folder}/Books/T|that]] and [it](${encodeURI(folder)}/Books/T.md)`;
+  const fill = async () => {
+    a = new Device(null, 0, { libraries: [main, comics] });
+    await run(a.library.setUp());
+    await a.write("Library/Books/T.md", note());
+    await a.write("Library/Books/C.md", cover("Library"));
+    a.vault.folders.add("Library/Covers");
+    await run(a.vault.create("Library/Covers/c.jpg", new ArrayBuffer(3)));
+    await wait();
+  };
+  const all = () => a.library.entries().map((e) => e.path).sort();
+
+  it("takes everything along", async () => {
+    await fill();
+    expect(await move(a, "My books/Shelf 1")).toBe(2);
+    expect(all()).toEqual(["My books/Shelf 1/Books/C.md", "My books/Shelf 1/Books/T.md"]);
+    expect(a.text("My books/Shelf 1/Books/C.md")).toBe(cover("My books/Shelf 1"));
+    expect(a.text("My books/Shelf 1/Library.base")).toContain('inFolder("My books/Shelf 1")');
+    expect([...a.vault.files.keys()].filter((p) => p.startsWith("Library/"))).toEqual([]);
+  });
+  it("goes back to books that were left behind, without losing changes", async () => {
+    await fill();
+    await a.write("Library/Templates/Book.md", "My template");
+    // What 1.4.0 did: another folder with a new shelf, and the books stayed.
+    a.settings.libraries = [{ ...main, folder: "New" }, comics];
+    a.library.changed();
+    await run(a.library.setUp());
+    expect(all()).toEqual([]);
+    expect(await move(a, "Library")).toBe(0);
+    expect(all()).toEqual(["Library/Books/C.md", "Library/Books/T.md"]);
+    expect(a.text("Library/Templates/Book.md")).toBe("My template");
+    expect([...a.vault.files.keys()].filter((p) => p.startsWith("New/"))).toEqual([]);
+  });
+  it("never overwrites what is in the new folder", async () => {
+    await fill();
+    await a.write("Other/Books/T.md", note("Mine", "9780441172719"));
+    await a.write("Other/Library.base", "my own");
+    await wait();
+    expect(await move(a, "Other")).toBe(2);
+    expect(all()).toEqual(["Other/Books/C.md", "Other/Books/T 2.md", "Other/Books/T.md"]);
+    expect(a.text("Other/Books/T.md")).toContain("Mine");
+    expect(a.text("Other/Library.base")).toBe("my own");
+  });
+  it("works into a folder inside it, and out again", async () => {
+    await fill();
+    expect(await move(a, "Library/Deep")).toBe(2);
+    expect(all()).toEqual(["Library/Deep/Books/C.md", "Library/Deep/Books/T.md"]);
+    expect(await move(a, "Library")).toBe(2);
+    expect(all()).toEqual(["Library/Books/C.md", "Library/Books/T.md"]);
+    expect(a.text("Library/Books/C.md")).toBe(cover("Library"));
+  });
+  it("repairs a folder that was renamed without Raf noticing", async () => {
+    await fill();
+    a.vault.rename(a.vault.getAbstractFileByPath("Library") as never, "Kitaplık");
+    await wait();
+    expect(all()).toEqual([]);
+    await move(a, "Kitaplık");
+    expect(all()).toHaveLength(2);
+    expect(a.text("Kitaplık/Books/C.md")).toContain("[[Kitaplık/Covers/c.jpg]]");
+    expect(a.text("Kitaplık/Library.base")).toContain('inFolder("Kitaplık")');
+  });
+  it("repairs it as well after an empty library was made in the old place", async () => {
+    await fill();
+    a.vault.rename(a.vault.getAbstractFileByPath("Library") as never, "Kitaplık");
+    await wait();
+    await run(a.library.setUp());
+    expect(all()).toEqual([]);
+    await move(a, "Kitaplık");
+    expect(all()).toHaveLength(2);
+    expect(a.text("Kitaplık/Books/C.md")).toBe(cover("Kitaplık"));
+    expect(a.text("Kitaplık/Library.base")).toContain('inFolder("Kitaplık")');
+    expect(a.text("Library/Library.base")).toBeUndefined();
+    expect(a.vault.folders.has("Library")).toBe(false);
+  });
+  it("is no deletion or change for the other device", async () => {
+    await pair([main], [main]);
+    await a.write("Library/Books/T.md", note());
+    await wait();
+    const before = b.text("Library/Books/T.md");
+    a.sync.detach();
+    await move(a, "Moved");
+    a.sync.attach();
+    await wait();
+    a.sync.syncNow();
+    await wait();
+    expect(a.notes()).toEqual(["Moved/Books/T.md"]);
+    expect(b.notes()).toEqual(["Library/Books/T.md"]);
+    expect(b.text("Library/Books/T.md")).toBe(before);
+    await b.write("Library/Books/T.md", note("T", X, "changed there"));
+    await wait();
+    expect(a.text("Moved/Books/T.md")).toContain("changed there");
+  });
+});

@@ -143,6 +143,107 @@ export class Library {
     return file.path.startsWith(`${this.folder}/`);
   }
 
+  // Moving to another folder
+
+  /** Brings everything along from the folder this library had before. Returns how many notes moved. Nothing is overwritten. */
+  async moveFrom(old: string): Promise<number> {
+    const { vault } = this.app;
+    const now = this.folder;
+    const root = vault.getAbstractFileByPath(old);
+    if (old === now) return 0;
+    if (!(root instanceof TFolder)) {
+      await this.repair();
+      return 0;
+    }
+    const inside = (dir: string) => (f: TAbstractFile) => f.path.startsWith(`${dir}/`);
+    const files = vault.getAllLoadedFiles().filter((f): f is TFile => f instanceof TFile && inside(old)(f) && !(inside(now)(f) && inside(old)({ path: `${now}/` } as TAbstractFile)));
+    const notes = files.filter((f) => toKind(this.props(f)?.type) && !f.path.startsWith(`${old}/Templates/`)).length;
+    const from = new Map(files.map((f) => [f, f.path]));
+    if (!vault.getAbstractFileByPath(now) && !inside(old)({ path: now } as TAbstractFile)) {
+      if (now.includes("/")) await this.ensureFolder(now.slice(0, now.lastIndexOf("/")));
+      await vault.rename(root, now);
+    } else {
+      const starters = new Set([...Object.values(STARTER_TEMPLATES), baseFile(old), baseFile(now)]);
+      const isStarter = async (f: TFile) => ["md", "base"].includes(f.extension) && starters.has(await vault.read(f));
+      for (const file of files) {
+        let to = `${now}${file.path.slice(old.length)}`;
+        const there = vault.getFileByPath(to);
+        if (there) {
+          // Made by Raf and never changed: the other one counts.
+          if (await isStarter(file)) {
+            await this.app.fileManager.trashFile(file);
+            from.delete(file);
+            continue;
+          }
+          if (await isStarter(there)) await this.app.fileManager.trashFile(there);
+          else for (let n = 2; await vault.adapter.exists(to); n++) to = `${now}${file.path.slice(old.length, -file.extension.length - 1)} ${n}.${file.extension}`;
+        }
+        await this.ensureFolder(to.slice(0, to.lastIndexOf("/")));
+        await vault.rename(file, to);
+      }
+      await this.dropEmpty(old).catch((e) => console.error("Raf: could not tidy up", old, e));
+    }
+    await this.settle(old, new Map([...from].map(([f, path]) => [path, f.path])));
+    await this.repair();
+    this.changed();
+    return notes;
+  }
+
+  /** The shelf still looks in the folder it was made for, if that was renamed without Raf noticing. */
+  private async repair(): Promise<void> {
+    const { vault } = this.app;
+    const base = vault.getFileByPath(this.basePath) ?? vault.getFileByPath(`${this.folder}/Library.base`);
+    const old = base && (await vault.read(base)).match(/inFolder\("([^"]+)"\)/)?.[1];
+    if (!old || old === this.folder) return;
+    const here = vault.getAllLoadedFiles().filter((f) => f instanceof TFile && this.contains(f));
+    await this.settle(old, new Map(vault.getAbstractFileByPath(old) ? [] : here.map((f) => [old + f.path.slice(this.folder.length), f.path])));
+  }
+
+  /** Makes the shelf and the links fit after files moved here, from old paths to new ones. */
+  async settle(old: string, moved: Map<string, string>): Promise<void> {
+    const { vault, metadataCache } = this.app;
+    const base = vault.getFileByPath(`${this.folder}/${old.split("/").pop()}.base`);
+    if (base && base.path !== this.basePath && !vault.getFileByPath(this.basePath)) await vault.rename(base, this.basePath);
+    for (const f of vault.getAllLoadedFiles()) {
+      if (f instanceof TFile && f.extension === "base" && this.contains(f)) await vault.process(f, (s) => s.split(`inFolder(${JSON.stringify(old)})`).join(`inFolder(${JSON.stringify(this.folder)})`));
+    }
+    const there = (path: string) => !!(vault.getFileByPath(path) ?? vault.getFileByPath(`${path}.md`));
+    const target = (link: string) => {
+      const known = moved.get(link) ?? moved.get(`${link}.md`)?.slice(0, -3);
+      if (known || !link.startsWith(`${old}/`)) return known;
+      // From an earlier move that left the links behind.
+      const here = this.folder + link.slice(old.length);
+      return !there(link) && there(here) ? here : undefined;
+    };
+    const linking = vault.getMarkdownFiles().filter((f) => this.contains(f) || Object.keys(metadataCache.resolvedLinks[f.path] ?? {}).some((path) => moved.has(path)));
+    for (const f of linking) {
+      await vault.process(f, (s) =>
+        s.replace(/(\[\[)([^\]|#\n]+)/g, (all, open: string, link: string) => (target(link) ? open + (target(link) as string) : all))
+          .replace(/(\]\(<?)([^)>#\s]+)/g, (all, open: string, link: string) => {
+            const to = target(safeDecode(link));
+            return to ? open + encodeURI(to) : all;
+          })
+      );
+    }
+  }
+
+  private async isEmpty(path: string): Promise<boolean> {
+    const { files, folders } = await this.app.vault.adapter.list(path);
+    if (files.length) return false;
+    for (const f of folders) if (!(await this.isEmpty(f))) return false;
+    return true;
+  }
+  /** Moves folders without any file in them to the trash. */
+  private async dropEmpty(path: string): Promise<void> {
+    const folder = this.app.vault.getAbstractFileByPath(path);
+    if (!(folder instanceof TFolder)) return;
+    if (await this.isEmpty(path)) {
+      await this.app.fileManager.trashFile(folder);
+      return;
+    }
+    for (const f of (await this.app.vault.adapter.list(path)).folders) await this.dropEmpty(f);
+  }
+
   owns(file: TAbstractFile): boolean {
     return file.path.startsWith(`${this.folder}/`) && !file.path.startsWith(`${this.templates}/`);
   }
@@ -668,6 +769,14 @@ const shelf = (kind: Kind) => `  - type: raf-shelf
       - property: note.added
         direction: DESC
 `;
+
+const safeDecode = (s: string): string => {
+  try {
+    return decodeURI(s);
+  } catch {
+    return s;
+  }
+};
 
 const baseFile = (folder: string): string => `filters:
   and:
