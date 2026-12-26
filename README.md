@@ -71,6 +71,7 @@ Install LAN Link on each device too and connect them. Raf then keeps the librari
 - If both devices changed a note, the text of both is kept.
 - Deletions are only followed if you turn that on. They go to the trash.
 - Notes you move out of the library folder stay on the other device.
+- If the ISBN of one book is changed on several devices at the same time, you can end up with two notes for it.
 
 ### Scan hub
 

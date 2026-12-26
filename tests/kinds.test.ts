@@ -29,7 +29,7 @@ describe("what a product's name says", () => {
     ["Sezen Aksu - Gülümse (Plak) Özel Baskı", { format: "Vinyl", edition: "Özel Baskı" }],
   ])("reads the packaging of %s", (name, found) => expect(packaging(name)).toEqual({ discs: undefined, ...found }));
 
-  it.each(["Toy Story 3 DVD", "Apollo 13 DVD", "Adele 25 CD"])("doesn't take the number in %s for discs", (name) => expect(packaging(name).discs).toBeUndefined());
+  it.each(["Toy Story 3 DVD", "Apollo 13 DVD", "Adele 25 CD", "Fantastic Four Disc"])("doesn't take the number in %s for discs", (name) => expect(packaging(name).discs).toBeUndefined());
   it("doesn't take a word from the title for an edition", () => expect(packaging("The Ultimate Gift DVD").edition).toBeUndefined());
 
   it.each([
@@ -39,6 +39,9 @@ describe("what a product's name says", () => {
     ["The New Mutants DVD", "The New Mutants"],
     ["New Order - Substance CD", "New Order - Substance"],
     ["(500) Days of Summer (DVD, 2009)", "(500) Days of Summer"],
+    ["Bee Gees - The Ultimate Collection CD", "Bee Gees - The Ultimate Collection"],
+    ["LP - Lost On You (CD)", "LP - Lost On You"],
+    ["Vinyl: Season 1 DVD", "Vinyl: Season 1"],
   ])("finds the bare title of %s", (name, title) => expect(bareTitle(name)).toBe(title));
 
   it("knows what comes in a bigger case", () => {

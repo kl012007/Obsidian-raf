@@ -43,44 +43,46 @@ export const byLife = (a: string, b: string): number => life(a) - life(b);
 
 export const toKind = (x: unknown): Kind | null => KINDS.find((k) => k === x) ?? null;
 
-// "2CD", "2 CDs", "2 discs" and "(2 CD)", but not "Adele 25 CD".
-const COUNT = /\b(\d{1,2})[x-]?(?:cd|dvd|lp)s?\b|\b(\d{1,2})\s*(?:x\s*)?(?:cds|dvds|lps)\b|\b(\d{1,2}|two|three|four|five|six)[\s-]*(?:dis[ck]s?|plak)\b|[([]\s*(\d{1,2})\s*(?:x\s*)?(?:cd|dvd|lp)\b/i;
-const WORDS = ["two", "three", "four", "five", "six"];
-const SPECIAL = "special|collector['’]?s|limited|anniversary|deluxe|extended|ultimate|criterion";
-// Words like "ultimate" are often part of a name, so they need "edition" or brackets of their own.
+const SPECIAL = "(?:super )?(?:special|collector['’]?s|limited|anniversary|deluxe|extended|ultimate)";
+// Words like "ultimate" are often part of a name, as in "The Ultimate Collection", so they need "edition" or brackets of their own.
 const EDITION = new RegExp(
-  `(?:\\d+(?:th|st|nd|rd) )?\\b(?:${SPECIAL})(?: (?:${SPECIAL}))? (?:edition|collection|version|cut)\\b|(?<=[([])(?:${SPECIAL})(?=[)\\]])|\\bsteelbook\\b|\\bbox ?set\\b|\\bdirector['’]?s cut\\b` +
-    "|özel (?:baskı|edisyon|versiyon)|koleksiyon\\S* (?:baskı|edisyon)\\S*|kutulu(?: set)?",
+  `(?:\\d+(?:th|st|nd|rd) )?(?<!\\bthe )\\b${SPECIAL}(?: ${SPECIAL})? (?:edition|collection|version|cut)\\b|(?<=[([])${SPECIAL}(?=[)\\]])|\\b(?:the )?criterion collection\\b` +
+    "|\\bsteelbook\\b|\\bbox ?set\\b|\\bdirector['’]?s cut\\b|özel (?:baskı|edisyon|versiyon)|koleksiyon\\S* (?:baskı|edisyon)\\S*|kutulu(?: set)?",
   "i"
 );
+// "2CD", "2 CDs", "2-disc" and "two-disc", but not "Adele 25 CD" or "Fantastic Four Disc".
+const COUNT = "\\d{1,2}[x-]?(?:cd|dvd|lp)s?|\\d{1,2} ?x? ?(?:cds|dvds|lps|plak)|\\d{1,2}[ -]?dis[ck]s?|(?:two|three|four|five|six)-dis[ck]";
+const FORMAT = "4k|uhd|ultra hd|blu-?ray|cds?|dvds?|lps?|vinyl|plak|kaset|cassette";
+const WORDS = ["two", "three", "four", "five", "six"];
+const PACKED = new RegExp(`\\b(?:${COUNT}|${FORMAT}|digital|widescreen|full ?screen|region|new|sealed|dis[ck]s?|edition|version|remaster(?:ed)?|import|${SPECIAL}|criterion|steelbook|box ?set|(?:19|20)\\d\\d)\\b|baskı|edisyon`, "i");
+const TAIL = new RegExp(`(?:^|[\\s\\-–:,+/&|]+)(?:${COUNT}|(?:${FORMAT}) (?:brand )?new|(?:brand )?new sealed|${FORMAT}|digital(?: copy| code)?|widescreen|full ?screen|region \\d|sealed|dis[ck]s?|[-–:,+/&|])$`, "i");
+
+/** Takes what a shop added off the end, and out of brackets. Empty if there was nothing else. */
+function strip(text: string): string {
+  // "(500) Days of Summer" keeps its brackets, and "LP - Lost On You" the name of its singer.
+  let name = text.replace(/\([^()]*\)|\[[^[\]]*\]/g, (m) => (PACKED.test(m) ? " " : m)).replace(EDITION, " ").replace(/\s+/g, " ").trim();
+  for (let before = ""; before !== name; ) {
+    before = name;
+    name = name.replace(TAIL, "").trim();
+  }
+  return name;
+}
+
+/** The film or album's own name, without what the shop added. */
+export const bareTitle = (text: string): string => strip(text) || text.trim();
 
 /** What a shop's product name says about the packaging: "Dune (2-Disc Special Edition) [Blu-ray]". */
 export function packaging(text: string): { format?: string; discs?: number; edition?: string } {
+  const name = strip(text);
+  const rest = name && text.includes(name) ? text.replace(name, " ") : text;
   const format = [
     [/\b4k\b|\buhd\b|ultra hd/i, "4K UHD"], [/blu-?ray/i, "Blu-ray"], [/(?:\b|\d)dvds?\b/i, "DVD"],
     [/\bvinyl\b|\bplak\b|(?:\b|\d)lps?\b/i, "Vinyl"], [/\bcassette\b|\bkaset\b/i, "Cassette"], [/(?:\b|\d)cds?\b/i, "CD"],
-  ].find(([re]) => (re as RegExp).test(text))?.[1] as string | undefined;
-  const n = (text.match(COUNT) ?? []).slice(1).find(Boolean)?.toLowerCase();
-  const discs = (n && WORDS.includes(n) ? WORDS.indexOf(n) + 2 : Number(n)) || undefined;
-  const edition = text.match(EDITION)?.[0];
-  return { format, discs, edition };
-}
-
-const FORMAT = "4k|uhd|ultra hd|blu-?ray|\\d*[x-]?(?:cd|dvd|lp)s?|vinyl|plak|kaset|cassette";
-const PACKED = new RegExp(`\\b(?:${FORMAT}|digital|widescreen|full ?screen|region|new|sealed|dis[ck]s?|edition|version|remaster(?:ed)?|import|${SPECIAL}|steelbook|box ?set|(?:19|20)\\d\\d)\\b|baskı|edisyon`, "i");
-
-/** The film or album's own name, without what the shop added. */
-export function bareTitle(text: string): string {
-  const bare = text
-    // "(500) Days of Summer" keeps its brackets.
-    .replace(/\([^()]*\)|\[[^[\]]*\]/g, (m) => (PACKED.test(m) ? " " : m))
-    .replace(EDITION, " ")
-    .replace(new RegExp(`\\b(?:${FORMAT})\\s+(?:brand )?new\\b|\\b(?:brand )?new sealed\\b`, "gi"), " ")
-    .replace(new RegExp(`\\b(?:${FORMAT}|digital (?:copy|code)|widescreen|full ?screen|region \\d|sealed)\\b`, "gi"), " ")
-    .replace(/\s*[-–:,+/&|]\s*(?=[-–:,+/&|]|\s*$)/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return bare || text.trim();
+  ].find(([re]) => (re as RegExp).test(rest))?.[1] as string | undefined;
+  const count = rest.match(new RegExp(`\\b(?:${COUNT})\\b|[([]\\s*\\d{1,2} ?x? ?(?:cd|dvd|lp)\\b`, "i"))?.[0].toLowerCase() ?? "";
+  const word = WORDS.findIndex((w) => count.startsWith(w));
+  const discs = (word >= 0 ? word + 2 : Number(count.match(/\d+/)?.[0])) || undefined;
+  return { format, discs, edition: rest.match(EDITION)?.[0] };
 }
 
 const BIG = /special|collector|limited|anniversary|deluxe|extended|ultimate|steelbook|\bbox|\bset\b|özel|koleksiyon|kutulu/i;

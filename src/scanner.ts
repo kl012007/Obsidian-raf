@@ -63,6 +63,7 @@ export class ScanModal extends Modal {
     const targets = this.contentEl.createDiv();
     const choose = () => {
       targets.empty();
+      if (sync.away) targets.createDiv({ cls: "raf-scan-away", text: `Not connected to ${sync.away}. Until it is, what you scan is added here.` });
       for (const peer of sync.ready) {
         new Setting(targets).setName(`Send to ${peer.name}`).setDesc("What you scan is added there instead of here.").addToggle((t) =>
           t.setValue(sync.target === peer).onChange((v) => sync.sendScansTo(v ? peer : null))
@@ -70,7 +71,7 @@ export class ScanModal extends Modal {
       }
     };
     choose();
-    let shown = "";
+    let shown: string | null = null;
     this.changes = sync.on("change", () => {
       this.labels?.update();
       const now = sync.ready.map((p) => p.link + p.name + (sync.target === p)).join();
@@ -121,6 +122,13 @@ export class ScanModal extends Modal {
       video.muted = true;
       video.setAttribute("playsinline", "");
       video.srcObject = stream;
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+        if (this.done) return;
+        this.stream = null;
+        this.frame.hide();
+        button.addClass("mod-cta");
+        this.say("The camera stopped, maybe because another app uses it. Open the scanner again, or use a photo.");
+      });
       await video.play();
     } catch {
       this.stream?.getTracks().forEach((t) => t.stop());
@@ -132,7 +140,7 @@ export class ScanModal extends Modal {
     }
     this.say("Point the camera at the barcode on the back.");
     const ctx = createEl("canvas").getContext("2d", { willReadFrequently: true });
-    while (!this.done && ctx) {
+    while (!this.done && this.stream && ctx) {
       if (video.videoWidth) {
         const codes = await decode(grab(ctx, video, video.videoWidth, video.videoHeight, 1280), this.plugin.settings.onlyBarcodes).catch((e) => {
           console.error("Raf: the barcode reader failed", e);

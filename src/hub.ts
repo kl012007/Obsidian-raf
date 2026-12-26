@@ -3,7 +3,7 @@ import { toIsbn13, withCode } from "./book";
 import { LabelEditor } from "./label-editor";
 import { Label, labelText } from "./labels";
 import type RafPlugin from "./main";
-import type { Scan } from "./sync";
+import { SHARED, type Scan } from "./sync";
 
 export const HUB = "raf-hub";
 
@@ -18,6 +18,7 @@ export class HubView extends ItemView {
   private grid!: HTMLElement;
   private trouble!: HTMLElement;
   private queued = false;
+  private pressed = false;
 
   constructor(leaf: WorkspaceLeaf, private plugin: RafPlugin) {
     super(leaf);
@@ -48,9 +49,17 @@ export class HubView extends ItemView {
     const all = el.createDiv("raf-hub-all");
     all.createDiv({ cls: "raf-hub-title", text: "On every scanner" });
     all.createDiv({ cls: "raf-hub-hint", text: "Written on everything that is scanned. Each scanner can also have its own, changed here or on the device." });
-    this.editor("", all);
+    this.editor(SHARED, all);
     this.trouble = el.createDiv("raf-hub-trouble");
     this.grid = el.createDiv("raf-hub-grid");
+    // A button that is drawn again while it is pressed wouldn't react.
+    this.registerDomEvent(el, "pointerdown", () => (this.pressed = true));
+    const up = () => window.setTimeout(() => {
+      this.pressed = false;
+      this.later();
+    }, 50);
+    this.registerDomEvent(el.ownerDocument, "pointerup", up);
+    this.registerDomEvent(el.ownerDocument, "pointercancel", up);
     this.registerEvent(sync.on("change", () => this.later()));
     this.draw();
   }
@@ -66,7 +75,7 @@ export class HubView extends ItemView {
     this.queued = true;
     window.setTimeout(() => {
       this.queued = false;
-      if (this.contentEl.isConnected) this.draw();
+      if (this.contentEl.isConnected && !this.pressed) this.draw();
     }, 50);
   }
 
@@ -82,23 +91,10 @@ export class HubView extends ItemView {
     return id === sync.me ? "This device" : (sync.names.get(id) ?? "A device");
   }
 
-  /** `id` is empty for the labels of all scanners together. */
   private editor(id: string, parent: HTMLElement): void {
     const { sync } = this.plugin;
-    const get = (): Label[] => {
-      if (id) return sync.labelsOf(id).list;
-      // The ones that every scanner agrees on.
-      const lists = this.scanners().map((s) => sync.labelsOf(s).list);
-      return (lists[0] ?? []).filter((l) => lists.every((list) => list.some((x) => x.name === l.name && x.value === l.value)));
-    };
-    const set = (list: Label[]) => {
-      if (id) return sync.setLabels(id, list);
-      const gone = get().filter((l) => !list.some((x) => x.name === l.name));
-      for (const s of this.scanners()) {
-        const own = sync.labelsOf(s).list.filter((l) => !gone.some((x) => x.name === l.name));
-        sync.setLabels(s, [...own.map((l) => list.find((x) => x.name === l.name) ?? l), ...list.filter((l) => !own.some((x) => x.name === l.name))]);
-      }
-    };
+    const get = (): Label[] => sync.labelsOf(id).list;
+    const set = (list: Label[]) => (id === SHARED ? sync.setShared(list, this.scanners()) : sync.setLabels(id, list));
     this.editors.set(id, this.addChild(new LabelEditor(parent, { get, set })));
   }
 
@@ -192,7 +188,7 @@ export class HubView extends ItemView {
     const head = el.createDiv("raf-hub-card-head");
     head.createSpan({ cls: "raf-hub-title", text: "These need you" });
     const failed = wrong.filter((s) => s.state === "failed");
-    if (failed.length > 1) head.createEl("button", { text: `Try ${failed.length} again` }).addEventListener("click", () => failed.forEach((s) => this.retry(s)));
+    if (failed.length > 1) head.createEl("button", { text: `Try ${failed.length} again` }).addEventListener("click", () => [...failed].reverse().forEach((s) => this.retry(s)));
     for (const s of wrong.slice(0, 50)) {
       const row = this.drawScan(el, s);
       row.querySelector(".raf-hub-scan-text .raf-hub-hint")?.prepend(`${this.name(s.by)} · `);

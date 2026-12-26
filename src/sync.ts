@@ -44,6 +44,9 @@ const MAX_COVER = 3_000_000;
 const MAX_SCANS = 1000;
 const STATES: AddState[] = ["added", "exists", "missing", "failed"];
 
+/** In the place of a scanner's id: the labels that all of them get. */
+export const SHARED = "";
+
 /** One connected device. */
 export class Peer {
   /** Its Raf id. Null until it has said hello, so also when Raf isn't running there. */
@@ -132,6 +135,11 @@ export class Sync extends Events {
   get target(): Peer | null {
     const id = this.app.loadLocalStorage("raf-scan-to") as string | null;
     return this.ready.find((p) => p.id === id) ?? null;
+  }
+  /** Name of the device that scans should go to, while it isn't connected. */
+  get away(): string | null {
+    const id = this.app.loadLocalStorage("raf-scan-to") as string | null;
+    return id && !this.target ? (this.names.get(id) ?? "the other device") : null;
   }
   sendScansTo(peer: Peer | null): void {
     this.app.saveLocalStorage("raf-scan-to", peer?.id ?? null);
@@ -238,7 +246,7 @@ export class Sync extends Events {
 
   private async side(peer: Peer): Promise<Side> {
     const books = await this.remember();
-    for (const id of Object.keys(this.dead)) if (has(books, id)) this.revive(id);
+    for (const id of Object.keys(this.dead)) if (has(books, id) && !this.mirrored.has(id)) this.revive(id);
     return { books, dead: this.dead, tags: Object.fromEntries(Object.entries(this.baseOf(peer)).map(([id, b]) => [id, baseTag(b)])) };
   }
 
@@ -293,7 +301,7 @@ export class Sync extends Events {
     if (msg.t === "hello") return this.hello(peer, msg);
     if (!peer.id) return;
     // One at a time, so two messages about the same book can't overlap.
-    peer.queue = peer.queue.then(() => this.handle(peer, msg)).catch((e) => console.error("Raf: sync failed on", msg.t, e));
+    peer.queue = peer.queue.then(() => (peer.id ? this.handle(peer, msg) : undefined)).catch((e) => console.error("Raf: sync failed on", msg.t, e));
   }
 
   private hello(peer: Peer, m: Message): void {
@@ -311,6 +319,7 @@ export class Sync extends Events {
     if (first && real) {
       if (this.plugin.settings.autoSync) void this.sendIndex(peer, m.auto !== true);
       this.sendLabels(peer, this.me);
+      this.share(m.from);
       this.sendLabels(peer, m.from);
       for (const { to, msg } of this.asked.values()) if (to === m.from) this.send(peer, msg);
     }
@@ -405,7 +414,7 @@ export class Sync extends Events {
       window.setTimeout(() => this.mirrored.delete(id), 10_000);
     }
     if (p.remove.length) new Notice(`Moved ${p.remove.length} note${p.remove.length > 1 ? "s" : ""} to the trash, as on ${peer.name}`);
-    if (p.remove.length) this.spread(peer);
+    if (p.remove.length) this.spread();
     if (m.reply === true) await this.sendIndex(peer, false);
     peer.received = 0;
     peer.wanted = p.want;
@@ -450,7 +459,10 @@ export class Sync extends Events {
     const { library } = this.plugin;
     const olds = strings(m.was).slice(0, 50);
     const now = has(this.left, id) ? this.left[id] : "";
-    if (now && (olds.includes(now) || !library.books().has(now) || (toCode(id) && (!this.baseFor(peer, now) || peer.shown.has(now))))) {
+    // If both changed it at once, the later one counts. Otherwise each would keep taking over the other's.
+    const own = now ? library.books().get(now) : undefined;
+    const later = !own || theirs.mtime > own.stat.mtime || (theirs.mtime === own.stat.mtime && id > now);
+    if (now && ((olds.includes(now) && later) || !library.books().has(now) || (toCode(id) && (!this.baseFor(peer, now) || peer.shown.has(now))))) {
       // It got its old id back there, or this is another book that really has that code.
       delete this.left[id];
     }
@@ -464,7 +476,28 @@ export class Sync extends Events {
     // A code can belong to another book here, so it only counts if the two devices shared that one.
     const was = library.books().has(id) ? undefined : olds.find((old) => library.books().has(old) && (!toCode(old) || this.baseFor(peer, old)));
     const base = this.baseFor(peer, id) ?? (was ? this.baseFor(peer, was) : undefined);
-    const { saved: merged, changed, missing } = await library.save(theirs, (mine) => merge(mine, theirs, m.b === baseTag(base) ? base : undefined), was);
+    const { saved: merged, changed, missing } = await library.save(theirs, (mine) => {
+      const r = merge(mine, theirs, m.b === baseTag(base) ? base : undefined);
+      if (m.b === baseTag(base) || bookId(r.props) === id) return r;
+      // Nothing tells which side changed the code, so the id of this message counts, or the two would never agree.
+      const props = { ...r.props };
+      for (const k of ["isbn", "barcode", "bookId"]) {
+        if (has(theirs.props, k)) props[k] = theirs.props[k];
+        else delete props[k];
+      }
+      return { ...r, props };
+    }, was);
+    const real = bookId(merged.props);
+    if (real && real !== id) {
+      // Its code was changed here in the meantime, and that stands.
+      if (was && was !== real) this.changedId(was, real);
+      this.changedId(id, real);
+      this.known.set(real, stampOf(merged));
+      const n = peer.echoes.get(real) ?? 0;
+      peer.echoes.set(real, n + 1);
+      if (n < 3) this.sendBook(peer, { ...merged, id: real });
+      return this.arrived(peer, id);
+    }
     const stamp = stampOf(merged);
     this.known.set(id, stamp);
     if (was) this.changedId(was, id);
@@ -473,6 +506,9 @@ export class Sync extends Events {
       peer.received++;
       if (missing) this.send(peer, { t: "cover?", name: missing });
     }
+    // Named on the scanner after no source knew it here.
+    const file = library.books().get(id);
+    if (file && this.scans.some((x) => x.code === id && !x.path && x.state !== "busy")) this.solve(id, file);
     if (same(stamp, stampOf(theirs))) {
       this.agree(peer, merged);
       this.send(peer, { t: "have", id, s: stamp });
@@ -518,11 +554,11 @@ export class Sync extends Events {
   }
 
   /** Tells the other devices about deletions, shortly after the last one. */
-  private spread(except?: Peer): void {
+  private spread(): void {
     if (!this.plugin.settings.autoSync) return;
     window.clearTimeout(this.timers.get("deleted"));
     this.timers.set("deleted", window.setTimeout(() => {
-      for (const peer of this.others()) if (peer !== except) void this.sendIndex(peer, false);
+      for (const peer of this.others()) void this.sendIndex(peer, false);
     }, 2500));
   }
 
@@ -584,6 +620,23 @@ export class Sync extends Events {
     this.trigger("change");
   }
 
+  /** Labels for every scanner, also ones that connect later. Only what changed is passed on, so a scanner keeps its own column. */
+  setShared(list: Labels["list"], scanners: string[]): void {
+    const before = this.labelsOf(SHARED).list;
+    const gone = before.filter((l) => !list.some((x) => x.name === l.name));
+    const changed = list.filter((l) => !before.some((x) => x.name === l.name && x.value === l.value));
+    this.setLabels(SHARED, list);
+    for (const id of scanners) this.setLabels(id, combine(this.labelsOf(id).list.filter((l) => !gone.some((x) => x.name === l.name)), changed));
+  }
+
+  /** Gives a scanner the shared labels, unless its own were changed later. */
+  private share(id: string): void {
+    const [shared, own] = [this.labelsOf(SHARED), this.labelsOf(id)];
+    if (!shared.list.length || own.n >= shared.n) return;
+    this.labels[id] = { n: shared.n, list: combine(own.list, shared.list) };
+    this.store();
+  }
+
   private sendLabels(peer: Peer, of: string): void {
     const labels = this.labelsOf(of);
     if (labels.n) this.send(peer, { t: "labels", of, labels });
@@ -591,7 +644,7 @@ export class Sync extends Events {
 
   private takeLabels(peer: Peer, of: string, theirs: Labels): void {
     const mine = this.labelsOf(of);
-    if (theirs.n > Date.now() + 86_400_000) return; // a clock that far off would lock everyone else out
+    if (theirs.n > 1e15) return; // far beyond any clock, and close to where counting on would stop working
     const kept = laterOf(mine, theirs);
     if (kept === mine) {
       if (JSON.stringify(mine) !== JSON.stringify(theirs)) this.sendLabels(peer, of);
@@ -646,11 +699,14 @@ export class Sync extends Events {
 
   /** Takes care of a scan that no source knew, once it was added by hand or by name. */
   solve(code: string, file: TFile): void {
-    for (const s of this.scans) {
-      if (s.code !== code || s.path) continue;
+    const labels = new Map<string, Labels["list"][number]>();
+    // Oldest first, so that the last place it was scanned at counts.
+    for (const s of [...this.scans].reverse()) {
+      if (s.code !== code || s.path || s.state === "busy") continue;
       Object.assign(s, { state: "added", title: this.plugin.library.title(file), path: file.path });
-      void this.plugin.library.label(file, s.labels);
+      for (const l of s.labels) labels.set(l.name, l);
     }
+    void this.plugin.library.label(file, [...labels.values()]).catch((e) => console.error("Raf: could not label", code, e));
     this.trigger("change");
   }
 
@@ -696,6 +752,9 @@ export class Sync extends Events {
     asked.done({ state, title, message: [message, state === "added" || state === "exists" ? labelText(list) : ""].filter(Boolean).join(" · ") });
   }
 }
+
+const combine = (own: Labels["list"], over: Labels["list"]): Labels["list"] =>
+  [...own.map((l) => over.find((x) => x.name === l.name) ?? l), ...over.filter((l) => !own.some((x) => x.name === l.name))];
 
 const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
 

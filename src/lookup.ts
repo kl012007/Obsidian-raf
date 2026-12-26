@@ -120,14 +120,12 @@ async function bestMatch(book: BookData, kind: Kind, opts: LookupOptions): Promi
     return box.every((w) => known.has(w));
   });
   const most = Math.max(0, ...fitting.map(({ merged: m }) => words(m.title).length));
-  const [best, ...rest] = fitting.filter(({ merged: m }) => words(m.title).length === most);
-  if (!best) return null;
+  let best = fitting.filter(({ merged: m }) => words(m.title).length === most);
+  if (book.year && best.some(({ merged: m }) => m.year === book.year)) best = best.filter(({ merged: m }) => m.year === book.year);
+  if (!best.length) return null;
   // Remakes, and albums that several artists have. The box would have to tell which one it is.
-  const { merged } = best;
-  const unclear = rest.some(({ merged: m }) =>
-    kind === "movie" ? !!m.year && !!merged.year && Math.abs(m.year - merged.year) > 1 : fold(m.authors?.[0] ?? "") !== fold(merged.authors?.[0] ?? "")
-  );
-  return unclear ? null : completeHit(best, opts);
+  const unclear = best.length > 1 && (kind === "movie" || new Set(best.map(({ merged: m }) => fold(m.authors?.[0] ?? ""))).size > 1);
+  return unclear ? null : completeHit(best[0], opts);
 }
 
 export const lookupCode = (code: string, opts: LookupOptions): Promise<LookupResult> =>

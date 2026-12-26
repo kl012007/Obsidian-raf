@@ -52,7 +52,11 @@ export class LabelEditor extends Component {
     };
     button("minus", `Previous ${l.name}`, () => put(step(input.value.trim(), -1)));
     const input = row.createEl("input", { type: "text", value: l.value, attr: { "aria-label": l.name } });
-    input.addEventListener("change", () => put(input.value.trim()));
+    // While typing, as a scan can come before the field is left. It isn't drawn again, which would take away the button being pressed.
+    input.addEventListener("input", () => {
+      this.source.set(this.source.get().map((x) => (x.name === l.name ? { ...x, value: input.value.trim() } : x)));
+      this.drawn = JSON.stringify(this.source.get());
+    });
     input.addEventListener("keydown", (e) => e.key === "Enter" && input.blur());
     button("plus", `Next ${l.name}`, () => put(step(input.value.trim(), 1)));
     button("x", `Remove ${l.name}`, () => this.change(list.filter((_, n) => n !== i)));
@@ -69,12 +73,15 @@ export class LabelEditor extends Component {
     for (const idea of IDEAS.filter((n) => !list.some((l) => l.name === n)).slice(0, list.length ? 2 : 3)) {
       box.createEl("button", { text: `+ ${idea}`, type: "button" }).addEventListener("click", () => add(idea));
     }
-    const input = box.createEl("input", { type: "text", placeholder: "Other label…" });
+    const other = box.createDiv("raf-label-other");
+    const input = other.createEl("input", { type: "text", placeholder: "Other label…" });
     input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       input.blur();
       add(input.value.trim());
     });
-    input.addEventListener("change", () => add(input.value.trim()));
+    const ok = other.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": "Add this label" } });
+    setIcon(ok, "plus");
+    ok.addEventListener("click", () => add(input.value.trim()));
   }
 }

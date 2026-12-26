@@ -186,6 +186,9 @@ describe("looking up a barcode", () => {
     const dune = [{ title: "Dune", year: 1984, authors: ["David Lynch"] }, { title: "Dune", year: 2021, authors: ["Denis Villeneuve"] }];
     expect((await scan("movie", { title: "Dune", year: 2021 }, dune)).authors).toEqual(["Denis Villeneuve"]);
     expect((await scan("movie", { title: "Dune" }, dune)).authors).toBeUndefined();
+    // One without a year, and two that came out shortly after each other.
+    expect((await scan("movie", { title: "Dune" }, [{ ...dune[0], year: undefined }, dune[1]])).authors).toBeUndefined();
+    expect((await scan("movie", { title: "Dune" }, [dune[0], { ...dune[1], year: 1985 }])).authors).toBeUndefined();
   });
 
   it("finds an album whose artist is on the box, but not another artist's", async () => {

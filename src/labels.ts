@@ -15,7 +15,7 @@ export const NO_LABELS: Labels = { n: 0, list: [] };
 /** Properties that scanning must not overwrite. */
 const TAKEN = new Set([
   "type", "title", "subtitle", "originaltitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label", "year", "pages",
-  "minutes", "format", "discs", "edition", "isbn", "barcode", "bookid", "language", "genres", "cover", "url", "added", "__proto__", "constructor", "prototype",
+  "minutes", "format", "discs", "edition", "isbn", "barcode", "bookid", "language", "genres", "cover", "url", "added", "tags", "aliases", "cssclasses", "__proto__", "constructor", "prototype",
 ]);
 export const canLabel = (name: string): boolean => /^[^\s:#[\]{}"'|>&*!%@`,][^\n:#[\]{}]{0,39}$/u.test(name) && !TAKEN.has(name.toLowerCase().trim());
 

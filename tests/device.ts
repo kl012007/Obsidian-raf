@@ -16,6 +16,17 @@ export class Vault {
   onRenamed = (_: TFile): void => {};
   onDeleted = (_: TFile, __: { frontmatter?: Record<string, unknown> } | null): void => {};
 
+  /** Makes writing take a moment, as on a real disk, during which other things happen. */
+  slow = false;
+  private disk = () => (this.slow ? new Promise<void>((done) => window.setTimeout(done, 2)) : Promise.resolve());
+  /** What the user does isn't slowed down. */
+  now<T>(work: () => T): T {
+    const { slow } = this;
+    this.slow = false;
+    const result = work();
+    this.slow = slow;
+    return result;
+  }
   adapter = { exists: async (p: string) => this.files.has(p) || this.folders.has(p) };
   getMarkdownFiles = () => [...this.files.values()].map((f) => f.file).filter((f) => f.extension === "md");
   getAllLoadedFiles = (): TAbstractFile[] => [...this.files.values()].map((f) => f.file);
@@ -26,8 +37,13 @@ export class Vault {
     folder.children = this.getAllLoadedFiles().filter((f) => f.path.slice(0, f.path.lastIndexOf("/")) === p);
     return folder;
   }
-  createFolder = async (p: string) => void this.folders.add(p);
+  createFolder = async (p: string) => {
+    await this.disk();
+    if (this.folders.has(p)) throw new Error("Folder already exists.");
+    this.folders.add(p);
+  };
   create = async (path: string, data: Data): Promise<TFile> => {
+    await this.disk();
     if (this.files.has(path)) throw new Error("File already exists");
     if (!this.folders.has(path.slice(0, path.lastIndexOf("/")))) throw new Error(`No folder for ${path}`);
     const file = new TFile(path);
@@ -54,6 +70,7 @@ export class Vault {
     return next;
   };
   trash = async (f: TFile) => {
+    await this.disk();
     this.files.delete(f.path);
     const before = this.cache.get(f) ?? null;
     this.cache.delete(f);
@@ -129,10 +146,35 @@ export class Link {
   }
 }
 
+/** LAN Link 0.4 on a device with several connections at once. */
+function hub(ends: Channel[]): object {
+  const up = new Set<number>();
+  const peers = () => [...up].map((k) => ({ id: `link-${k}`, name: `Scanner ${k}` }));
+  return {
+    send: (m: unknown, to?: string) => ends.forEach((e, k) => (to === undefined ? up.has(k) : to === `link-${k}`) && e.send(m)),
+    onMessage: (cb: (data: unknown, from: object) => void) => {
+      const stops = ends.map((e, k) => e.onMessage((data) => cb(data, { id: `link-${k}`, name: `Scanner ${k}` })));
+      return () => stops.forEach((stop) => stop());
+    },
+    onStatus: () => () => {},
+    onPeers: (cb: (peers: object[]) => void) => {
+      let ready = false;
+      const stops = ends.map((e, k) => e.onStatus((on) => {
+        if (on) up.add(k);
+        else up.delete(k);
+        if (ready) cb(peers());
+      }));
+      ready = true;
+      cb(peers());
+      return () => stops.forEach((stop) => stop());
+    },
+  };
+}
+
 /** The real library and sync, wired to a vault as main.ts does it. */
 export class Device {
   vault = new Vault();
-  library: Library;
+  library!: Library;
   sync!: Sync;
   settings: RafSettings;
   openScanner = vi.fn();
@@ -142,7 +184,8 @@ export class Device {
   private withLink: object;
   private storage = new Map<string, string>();
 
-  constructor(link: Link | null, side: number, settings: Partial<RafSettings> = {}) {
+  /** Several links make it a hub, with a LAN Link that knows about more than one device. */
+  constructor(link: Link | Link[] | null, side: number, settings: Partial<RafSettings> = {}) {
     this.settings = readSettings({ downloadCovers: false, syncDeletions: true, ...settings });
     const { vault } = this;
     this.app = {
@@ -159,7 +202,7 @@ export class Device {
       },
       loadLocalStorage: (k: string) => JSON.parse(this.storage.get(k) ?? "null"),
       saveLocalStorage: (k: string, v: unknown) => void (v === null ? this.storage.delete(k) : this.storage.set(k, JSON.stringify(v))),
-      plugins: { plugins: link ? { "lan-link": { api: { version: 1, open() {}, channel: () => link.end(side) } } } : {} },
+      plugins: { plugins: link ? { "lan-link": { api: { version: 1, open() {}, channel: () => (Array.isArray(link) ? hub(link.map((l) => l.end(side))) : link.end(side)) } } } : {} },
     };
     this.withLink = this.app.plugins.plugins;
     this.library = new Library(this.app, () => this.settings, () => ({ sources: { book: [], movie: [], music: [] }, smartTurkish: true, keyFor: () => "" }));
@@ -201,7 +244,7 @@ export class Device {
     this.vault.folders.add(path.slice(0, path.lastIndexOf("/")));
     const file = this.vault.getFileByPath(path);
     if (file) await this.vault.process(file, () => text);
-    else this.vault.index(await this.vault.create(path, text));
+    else this.vault.index(await this.vault.now(() => this.vault.create(path, text)));
   }
   /** Turns the LAN Link plugin off or on, with a restart. */
   lanLink(on: boolean): void {
@@ -209,7 +252,7 @@ export class Device {
     this.start();
   }
   async remove(path: string): Promise<void> {
-    await this.vault.trash(this.vault.getFileByPath(path)!);
+    await this.vault.now(() => this.vault.trash(this.vault.getFileByPath(path)!));
   }
 }
 

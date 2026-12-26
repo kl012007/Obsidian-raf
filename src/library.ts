@@ -36,11 +36,15 @@ export const creators = (props: Props, kind: Kind): string[] =>
 export class Library {
   /** Book id to its note. Rebuilt when asked for after something changed. */
   private index: Map<string, TFile> | null = null;
+  /** Notes are made one at a time: two devices or scanners can bring the same one at once. */
+  private making: Promise<unknown> = Promise.resolve();
   private busy = 0;
   private line: (() => void)[] = [];
   private adding = new Map<string, Promise<AddResult>>();
   /** Notes just written, which Obsidian hasn't read the properties of yet. */
   private recent = new Map<string, TFile>();
+  /** Notes that just got another id, which Obsidian still knows by the old one. */
+  private renamed = new Map<TFile, { old: string; id: string }>();
 
   constructor(private app: App, private settings: () => RafSettings, private lookup: () => LookupOptions) {}
 
@@ -66,7 +70,10 @@ export class Library {
     const index = new Map<string, TFile>();
     for (const file of this.app.vault.getMarkdownFiles()) {
       if (!this.owns(file)) continue;
-      const id = bookId(this.props(file));
+      const known = bookId(this.props(file));
+      const change = this.renamed.get(file);
+      if (change && known !== change.old) this.renamed.delete(file);
+      const id = change && known === change.old ? change.id : known;
       if (id && !index.has(id)) index.set(id, file);
     }
     for (const [id, file] of this.recent) {
@@ -177,7 +184,6 @@ export class Library {
     const have = this.find(book);
     if (have) return { state: "exists", file: have, title: this.title(have) };
     const kind = book.kind ?? "book";
-    await this.setUp();
     const own = codeOf(book) ? undefined : crypto.randomUUID();
     const cover = image ? await this.saveImage(image, book.title ?? "") : await this.saveCover(book, own);
     let note = render(await this.readTemplate(template ?? this.settings().templates[kind]), book, cover);
@@ -185,10 +191,23 @@ export class Library {
       const { props, body } = splitNote(note);
       note = joinNote({ ...props, bookId: own }, body);
     }
-    await this.ensureFolder(this.folderOf(kind));
-    const file = await this.app.vault.create(this.freePath(kind, book.title ?? "", book.authors?.[0]), note);
-    this.remember(bookId(splitNote(note).props), file);
-    return { state: "added", file, title: book.title };
+    const file = await this.make(() => this.find(book), kind, book.title ?? "", book.authors?.[0], note);
+    if (file.old) return { state: "exists", file: file.old, title: this.title(file.old) };
+    return { state: "added", file: file.made, title: book.title };
+  }
+
+  private make(existing: () => TFile | undefined, kind: Kind, title: string, author: string | undefined, note: string): Promise<{ old?: TFile; made?: TFile }> {
+    const work = this.making.then(async () => {
+      await this.setUp();
+      await this.ensureFolder(this.folderOf(kind));
+      const old = existing();
+      if (old) return { old };
+      const made = await this.app.vault.create(this.freePath(kind, title, author), note);
+      this.remember(bookId(splitNote(note).props), made);
+      return { made };
+    });
+    this.making = work.catch(() => undefined);
+    return work;
   }
 
   private folderOf(kind: Kind): string {
@@ -293,16 +312,26 @@ export class Library {
     const { vault } = this.app;
     const fresh = !(await vault.adapter.exists(this.templates));
     await this.ensureFolder(this.templates);
-    if (fresh) for (const [name, text] of Object.entries(STARTER_TEMPLATES)) await vault.create(`${this.templates}/${name}.md`, text);
-    if (!(await vault.adapter.exists(this.basePath))) await vault.create(this.basePath, baseFile(this.folder));
+    if (fresh) for (const [name, text] of Object.entries(STARTER_TEMPLATES)) await this.createMissing(`${this.templates}/${name}.md`, () => vault.create(`${this.templates}/${name}.md`, text));
+    await this.createMissing(this.basePath, () => vault.create(this.basePath, baseFile(this.folder)));
   }
 
   private async ensureFolder(path: string): Promise<void> {
     let at = "";
     for (const part of path.split("/")) {
       at = at ? `${at}/${part}` : part;
-      if (!(await this.app.vault.adapter.exists(at))) await this.app.vault.createFolder(at);
+      const path = at;
+      await this.createMissing(path, () => this.app.vault.createFolder(path));
     }
+  }
+
+  /** Something else may create it at the same moment, which is just as well. */
+  private async createMissing(path: string, create: () => Promise<unknown>): Promise<void> {
+    const { adapter } = this.app.vault;
+    if (await adapter.exists(path)) return;
+    await create().catch(async (e) => {
+      if (!(await adapter.exists(path))) throw e;
+    });
   }
 
   private freePath(kind: Kind, title: string, author?: string): string {
@@ -347,7 +376,7 @@ export class Library {
   async writeCover(name: string, data: ArrayBuffer): Promise<string> {
     const path = `${this.covers}/${name}`;
     await this.ensureFolder(this.covers);
-    if (!(await this.app.vault.adapter.exists(path))) await this.app.vault.createBinary(path, data);
+    await this.createMissing(path, () => this.app.vault.createBinary(path, data));
     return path;
   }
 
@@ -392,7 +421,8 @@ export class Library {
    * `was` is the id it had before, if it changed. Also returns the name of a cover that is missing here.
    */
   async save(theirs: BookRecord, combine: (mine: BookRecord) => BookRecord, was?: string): Promise<{ saved: BookRecord; changed: boolean; missing: string | null }> {
-    const file = this.books().get(theirs.id) ?? (was ? this.books().get(was) : undefined);
+    const existing = () => this.books().get(theirs.id) ?? (was ? this.books().get(was) : undefined);
+    const file = existing() ?? (await this.make(existing, toKind(theirs.props.type) ?? "book", theirs.name, undefined, joinNote(this.localProps(theirs), theirs.body))).old;
     let saved = theirs;
     let changed = true;
     if (file) {
@@ -402,11 +432,8 @@ export class Library {
         changed = !same(stampOf(saved), stampOf(mine));
         return changed ? joinNote(this.localProps(saved), saved.body) : note;
       });
-    } else {
-      const kind = toKind(theirs.props.type) ?? "book";
-      await this.setUp();
-      await this.ensureFolder(this.folderOf(kind));
-      this.remember(theirs.id, await this.app.vault.create(this.freePath(kind, theirs.name), joinNote(this.localProps(theirs), theirs.body)));
+      const [old, id] = [bookId(this.props(file)), bookId(saved.props)];
+      if (old && id && old !== id) this.renamed.set(file, { old, id });
     }
     this.changed();
     const name = sentCover(saved.props);

@@ -166,7 +166,7 @@ export class FormModal extends Modal {
     if (!this.book.title) return void new Notice("Give it a title first.");
     if (this.code && !code) return void new Notice("That isn't a complete code. Check the digits, or leave it empty.");
     const { library } = this.plugin;
-    const book = code ? withCode(this.book, code) : { ...this.book, isbn: undefined, barcode: undefined };
+    const book = code ? withCode({ ...this.book, isbn: undefined }, code) : { ...this.book, isbn: undefined, barcode: undefined };
     button.disabled = true;
     try {
       if (this.from instanceof TFile) {
@@ -176,7 +176,10 @@ export class FormModal extends Modal {
       }
       if (this.picture === null) delete book.cover;
       const { state, title, file } = await library.add(book, undefined, this.picture ?? undefined);
-      if (state === "exists") return void new Notice(`${title} is already on your shelf`);
+      if (state === "exists") {
+        if (code && file) this.plugin.sync.solve(code, file);
+        return void new Notice(`${title} is already on your shelf`);
+      }
       this.close();
       if (file) await this.plugin.added(file, code ?? undefined);
     } catch (e) {

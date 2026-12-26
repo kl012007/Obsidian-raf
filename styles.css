@@ -790,10 +790,21 @@ body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .inline-title {
   border-radius: 99px;
   font-size: var(--font-ui-smaller);
 }
+.raf-label-add .raf-label-other {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 9em;
+}
 .raf-label-add input {
   flex: 1;
-  min-width: 8em;
+  min-width: 0;
   height: 30px;
+  font-size: var(--font-ui-smaller);
+}
+.raf-scan-away {
+  padding: var(--size-4-2) 0;
+  color: var(--text-warning);
   font-size: var(--font-ui-smaller);
 }
 .raf-scan-labels {
