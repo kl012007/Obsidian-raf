@@ -1,0 +1,9 @@
+{
+  "id": "raf",
+  "name": "Raf",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.4",
+  "description": "Your books on a shelf. Scan a barcode, fill in the details from Turkish and English sources, and sync between devices over Wi-Fi.",
+  "author": "kl012007",
+  "isDesktopOnly": false
+}
