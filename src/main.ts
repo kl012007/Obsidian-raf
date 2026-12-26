@@ -1,5 +1,9 @@
 import { FuzzySuggestModal, Notice, PaneType, Plugin, TFile } from "obsidian";
 import { BookCard } from "./card";
+import { BookData, toIsbn13 } from "./book";
+import { FormModal } from "./form";
+import { HUB, HubView } from "./hub";
+import type { Kind } from "./kinds";
 import { bookId, Library } from "./library";
 import type { LookupOptions } from "./lookup";
 import { ScanModal } from "./scanner";
@@ -7,12 +11,14 @@ import { SearchModal } from "./search";
 import { RafSettingTab } from "./settings";
 import { RafSettings, readSettings } from "./settings-data";
 import { SHELF, ShelfView } from "./shelf";
-import { ScanResult, Sync } from "./sync";
+import { Sync } from "./sync";
 
 export default class RafPlugin extends Plugin {
   settings!: RafSettings;
   library!: Library;
   sync!: Sync;
+  /** What was last searched for, so the search window starts there. */
+  lastKind: Kind = "book";
   private scanner: ScanModal | null = null;
 
   async onload(): Promise<void> {
@@ -26,11 +32,13 @@ export default class RafPlugin extends Plugin {
       factory: (controller, el) => new ShelfView(controller, el, this),
       options: () => [
         { type: "dropdown", key: "look", displayName: "Show", default: "covers", options: { covers: "Covers", spines: "Spines" } },
-        { type: "slider", key: "size", displayName: "Book size", default: 150, min: 90, max: 260, step: 10 },
+        { type: "slider", key: "size", displayName: "Size", default: 150, min: 90, max: 260, step: 10 },
         { type: "toggle", key: "captions", displayName: "Titles under covers", default: false },
       ],
     });
     if (!bases) new Notice("Raf needs the Bases core plugin. Turn it on in Settings → Core plugins, then reload.");
+
+    this.registerView(HUB, (leaf) => new HubView(leaf, this));
 
     this.registerMarkdownCodeBlockProcessor("raf", (source, el, ctx) => {
       const file = this.app.vault.getFileByPath(ctx.sourcePath);
@@ -40,11 +48,14 @@ export default class RafPlugin extends Plugin {
     this.addRibbonIcon("library", "Open your library", () => void this.openLibrary());
     this.addCommand({ id: "open", name: "Open library", callback: () => void this.openLibrary() });
     this.addCommand({ id: "scan", name: "Scan a barcode", callback: () => this.openScanner() });
-    this.addCommand({ id: "add", name: "Add a book by name or ISBN", callback: () => this.openSearch() });
-    this.addCommand({ id: "scan-remote", name: "Scan with the connected phone", callback: () => this.sync.askForScanner() });
-    this.addCommand({ id: "sync", name: "Sync books now", callback: () => this.sync.syncNow() });
-    this.addBookCommand("refresh", "Fill in this book's missing details", (file) => void this.refresh(file));
-    this.addBookCommand("template", "Add a template to this book", (file) =>
+    this.addCommand({ id: "add", name: "Add a book, movie or album", callback: () => this.openSearch() });
+    this.addCommand({ id: "add-by-hand", name: "Add something yourself", callback: () => this.openForm({ source: "", kind: this.lastKind }) });
+    this.addCommand({ id: "scan-remote", name: "Open the scanner on connected devices", callback: () => this.sync.askForScanner() });
+    this.addCommand({ id: "hub", name: "Open scan hub", callback: () => void this.openHub() });
+    this.addCommand({ id: "sync", name: "Sync now", callback: () => this.sync.syncNow() });
+    this.addBookCommand("refresh", "Fill in this note's missing details", (file) => void this.refresh(file));
+    this.addBookCommand("edit", "Edit this note's details and cover", (file) => this.openForm(file));
+    this.addBookCommand("template", "Add a template to this note", (file) =>
       new TemplateModal(this, (name) => void this.library.useTemplate(file, name)).open()
     );
     this.tidy();
@@ -65,7 +76,12 @@ export default class RafPlugin extends Plugin {
         const id = bookId(before?.frontmatter);
         if (id && !this.library.books().has(id)) this.sync.bookDeleted(id);
       }));
-      this.registerEvent(vault.on("rename", () => this.library.changed()));
+      this.registerEvent(vault.on("rename", (file) => {
+        this.library.changed();
+        if (!(file instanceof TFile)) return;
+        if (this.library.owns(file)) this.sync.bookChanged(file);
+        else this.sync.bookLeft(file);
+      }));
     });
     // "lan-link:ready" is LAN Link's own event, so it isn't in Obsidian's types.
     this.registerEvent((this.app.workspace.on as (name: string, cb: () => void) => ReturnType<typeof this.app.workspace.on>)("lan-link:ready", () => this.sync.attach()));
@@ -115,14 +131,18 @@ export default class RafPlugin extends Plugin {
     await this.library.setUp();
     const file = this.app.vault.getFileByPath(this.library.basePath);
     if (!file) return;
-    const open = this.app.workspace.getLeavesOfType("bases").find((l) => (l.view as { file?: TFile }).file === file);
+    const open = this.app.workspace.getLeavesOfType("bases").find((l) => l.getViewState().state?.file === file.path); // also tabs that aren't loaded yet
     if (open) await this.app.workspace.revealLeaf(open);
     else await this.app.workspace.getLeaf(this.app.workspace.getActiveFile() ? "tab" : false).openFile(file);
   }
 
   async openBook(file: TFile, where: PaneType | boolean = false): Promise<void> {
     // Reading view shows the book card; editing is one tap away.
-    await this.app.workspace.getLeaf(where).openFile(file, { state: { mode: "preview" } });
+    const { workspace } = this.app;
+    const leaf = workspace.getLeaf(where);
+    await leaf.openFile(file, { active: true, state: { mode: "preview" } });
+    // From the hub it opens in another tab, which may be hidden.
+    await workspace.revealLeaf(leaf);
   }
 
   /** Only one at a time: the camera can't be shared. */
@@ -132,17 +152,36 @@ export default class RafPlugin extends Plugin {
     this.scanner.open();
   }
 
-  openSearch(query = "", isbn?: string): void {
-    new SearchModal(this, query, isbn).open();
+  /** `code` is a scanned one that no source knew. */
+  openSearch(query = "", code?: string): void {
+    // Only books have ISBNs, and a code that isn't one is hardly ever a book's.
+    const kind = !code ? this.lastKind : toIsbn13(code) ? "book" : this.lastKind === "book" ? "movie" : this.lastKind;
+    new SearchModal(this, query, code, kind).open();
   }
 
-  /** Adds a scanned book here, or on the other device if that was chosen. */
-  scanned(isbn: string): Promise<ScanResult> {
-    return this.sync.sendsScans ? this.sync.scan(isbn) : this.library.addIsbn(isbn);
+  openForm(from: TFile | BookData): void {
+    new FormModal(this, from).open();
+  }
+
+  get hubOpen(): boolean {
+    return this.app.workspace.getLeavesOfType(HUB).length > 0;
+  }
+
+  async openHub(): Promise<void> {
+    const { workspace } = this.app;
+    const leaf = workspace.getLeavesOfType(HUB)[0] ?? workspace.getLeaf(workspace.getActiveFile() ? "tab" : false);
+    if (leaf.view.getViewType() !== HUB) await leaf.setViewState({ type: HUB, active: true });
+    await workspace.revealLeaf(leaf);
+  }
+
+  /** Shows what was just added. For a scan that a hub was waiting for, the hub stays in view. */
+  async added(file: TFile, code?: string): Promise<void> {
+    if (code) this.sync.solve(code, file);
+    if (!code || !this.hubOpen) await this.openBook(file);
   }
 
   private async refresh(file: TFile): Promise<void> {
-    const busy = new Notice("Looking the book up…", 0);
+    const busy = new Notice("Looking it up…", 0);
     try {
       const n = await this.library.refresh(file);
       new Notice(n ? `Filled in ${n} detail${n > 1 ? "s" : ""}` : "Nothing was missing that a source knows");

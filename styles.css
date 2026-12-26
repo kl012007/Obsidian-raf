@@ -50,7 +50,7 @@
 .raf-row {
   --raf-step: calc(var(--raf-air) + var(--raf-size) + var(--raf-plank) + 18px);
   display: grid;
-  grid-template-columns: repeat(auto-fill, calc(var(--raf-size) * 0.667));
+  grid-template-columns: repeat(auto-fill, calc(var(--raf-size) * var(--raf-w)));
   grid-auto-rows: var(--raf-step);
   justify-content: space-between;
   column-gap: var(--raf-gap);
@@ -73,17 +73,40 @@
   --raf-shade: rgba(0, 0, 0, 0.4);
 }
 
+/* Sizes next to a book's height. Special editions and sets of discs come in bigger cases. */
+.raf-book { --raf-w: 0.667; --raf-h: 1; }
+.raf-dvd { --raf-w: 0.68; --raf-h: 0.95; }
+.raf-dvd.is-big { --raf-w: 0.8; --raf-h: 1.1; }
+.raf-bluray, .raf-uhd { --raf-w: 0.667; --raf-h: 0.86; }
+.raf-bluray.is-big, .raf-uhd.is-big { --raf-w: 0.79; --raf-h: 1.02; }
+.raf-cd { --raf-w: 0.685; --raf-h: 0.58; }
+.raf-cd.is-big { --raf-w: 0.9; --raf-h: 0.76; }
+.raf-vinyl { --raf-w: 1.06; --raf-h: 0.96; }
+.raf-tape { --raf-w: 0.42; --raf-h: 0.64; }
+
+.is-mixed {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
 .raf-item {
   position: relative;
   display: block;
-  margin-top: var(--raf-air);
-  height: var(--raf-size);
+  width: calc(var(--raf-size) * var(--raf-w));
+  height: calc(var(--raf-size) * var(--raf-h));
+  margin-top: calc(var(--raf-air) + var(--raf-size) * (1 - var(--raf-h)));
   color: inherit;
   text-decoration: none;
   -webkit-touch-callout: none;
   user-select: none;
 }
-.raf-face {
+.is-mixed .raf-item {
+  margin-bottom: calc(var(--raf-plank) + 18px);
+}
+.has-captions .is-mixed .raf-item {
+  margin-bottom: calc(var(--raf-plank) + 44px);
+}
+.raf-insert {
   position: absolute;
   inset: 0;
   display: flex;
@@ -91,9 +114,15 @@
   justify-content: space-between;
   padding: 12% 10% 10% 14%;
   overflow: hidden;
-  border-radius: 1px 4px 4px 1px;
+  border-radius: inherit;
   background: var(--raf-cloth);
   color: rgba(255, 255, 255, 0.92);
+}
+.raf-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 1px 4px 4px 1px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 6px 14px -4px rgba(0, 0, 0, 0.32);
   transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 0.22s;
 }
@@ -114,7 +143,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.raf-face img {
+.raf-insert img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -130,6 +159,84 @@
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(0, 0, 0, 0.16) 3%, rgba(255, 255, 255, 0.1) 6%, transparent 10%);
   pointer-events: none;
 }
+
+/* Film cases: a plastic frame with a sleeve behind it. */
+.raf-dvd .raf-face, .raf-bluray .raf-face, .raf-uhd .raf-face {
+  --raf-plastic: #17191d;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent 3% 5%, rgba(255, 255, 255, 0.1) 6%, transparent 8%), var(--raf-plastic);
+}
+.raf-bluray .raf-face { --raf-plastic: #1d5fa8; }
+.raf-dvd .raf-insert, .raf-bluray .raf-insert, .raf-uhd .raf-insert {
+  inset: 2% 3% 2% 7%;
+  border-radius: 1px;
+}
+.raf-bluray .raf-insert, .raf-uhd .raf-insert { top: 9%; }
+.raf-dvd .raf-face::after, .raf-bluray .raf-face::after, .raf-uhd .raf-face::after {
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.05) 28%, transparent 28.5%);
+}
+.raf-badge {
+  position: absolute;
+  top: 0;
+  left: 7%;
+  right: 3%;
+  height: 9%;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: calc(var(--raf-size) * 0.045);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+/* Jewel cases and sleeves, with the discs showing at the side. */
+.raf-cd .raf-face {
+  right: 7%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #22252a, #3b4048 40%, #17191c);
+}
+.raf-cd .raf-insert {
+  inset: 0 0 0 9%;
+  border-radius: 0 2px 2px 0;
+}
+.raf-cd .raf-face::after {
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.1) 0 1px, transparent 1px 4px) 0 0 / 7% 100% no-repeat,
+    linear-gradient(115deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.06) 34%, transparent 34.5%);
+}
+.raf-vinyl .raf-face { right: 9%; border-radius: 1px; }
+.raf-vinyl .raf-face::after { background: linear-gradient(115deg, rgba(255, 255, 255, 0.1), transparent 40%); }
+.raf-tape .raf-face { border-radius: 3px; background: #24272c; }
+.raf-tape .raf-insert { inset: 2% 4% 2% 12%; border-radius: 1px; }
+.raf-disc {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--raf-nth, 0) * 3.5%);
+  height: 91%;
+  aspect-ratio: 1;
+  transform: translateY(-50%);
+  overflow: hidden;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, transparent 0 17%, rgba(80, 88, 100, 0.35) 17.5% 18.5%, transparent 19%),
+    conic-gradient(from 20deg, #d3d8df, #f8fafc, #bfc6d0, #ead9f0, #c9e6ec, #f4eed3, #d3d8df, #b3bbc6, #f3f5f8, #d9cfee, #d3d8df);
+  mask: radial-gradient(circle, transparent 6.5%, #000 7.2%);
+  transition: right 0.3s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.raf-disc.is-vinyl {
+  background:
+    radial-gradient(circle, var(--raf-cloth) 0 17%, transparent 17.5%),
+    conic-gradient(from 40deg, rgba(255, 255, 255, 0.16), transparent 12% 48%, rgba(255, 255, 255, 0.16) 52%, transparent 62%),
+    repeating-radial-gradient(circle, #0e0e0f 0 1px, #202124 1.5px 2.5px);
+  mask: radial-gradient(circle, transparent 1.4%, #000 1.8%);
+  height: 95%;
+}
+/* The side of a thick case. */
+.is-big:not(.raf-row) .raf-face {
+  box-shadow: 1px 0 0 #4a4e56, 2px 0 0 #2b2e34, 5px 0 0 #1b1d21, 6px 0 0 #3a3e45, 0 1px 2px rgba(0, 0, 0, 0.2), 5px 7px 16px -4px rgba(0, 0, 0, 0.4);
+}
+
 .raf-read {
   position: absolute;
   z-index: 1;
@@ -150,13 +257,26 @@
   background: var(--interactive-accent);
 }
 @media (hover: hover) {
-  .raf-book:hover .raf-face {
+  .raf-front:hover .raf-face {
     transform: translateY(-6px);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2), 0 16px 22px -8px rgba(0, 0, 0, 0.42);
+  }
+  .raf-front:hover .raf-disc {
+    transform: translateY(calc(-50% - 6px));
+  }
+  .raf-cd.raf-front:hover .raf-disc {
+    right: calc(var(--raf-nth, 0) * 3.5% - 8%);
   }
   .raf-spine:hover {
     transform: translateY(-8px);
   }
+}
+.raf-item.is-picked .raf-face,
+.raf-spine.is-picked {
+  transform: translateY(-8px);
+}
+.raf-item.is-out {
+  visibility: hidden;
 }
 .raf-item:focus-visible {
   outline: 2px solid var(--interactive-accent);
@@ -191,8 +311,8 @@
   justify-content: space-between;
   gap: 8px;
   width: var(--raf-width);
-  height: calc(var(--raf-size) * var(--raf-tall));
-  margin-top: calc(var(--raf-air) + var(--raf-size) * (1 - var(--raf-tall)));
+  height: calc(var(--raf-size) * var(--raf-h) * var(--raf-tall));
+  margin-top: calc(var(--raf-air) + var(--raf-size) * (1 - var(--raf-h) * var(--raf-tall)));
   margin-bottom: calc(var(--raf-plank) + 18px);
   padding: 10px 0;
   overflow: hidden;
@@ -238,27 +358,200 @@
   font-size: 1.6em;
 }
 
-/* Book card at the top of a note */
+.raf-spine:not(.raf-book) {
+  border-radius: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.2), transparent 12% 80%, rgba(0, 0, 0, 0.35)), #1b1d21;
+  box-shadow: inset 0 -6px 0 var(--raf-cloth), inset 0 6px 0 var(--raf-cloth);
+}
+.raf-spine:not(.raf-book) .raf-spine-title {
+  font-family: var(--font-interface);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+
+/* The details that show first, with the experimental opening */
+.raf-peek {
+  position: fixed;
+  z-index: var(--layer-popover);
+  left: var(--raf-x);
+  top: var(--raf-y);
+  width: min(270px, calc(100vw - 16px));
+  padding: var(--size-4-4);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-l);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-l);
+  animation: raf-peek 0.18s ease-out;
+}
+@keyframes raf-peek {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.raf-peek-title {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.2em;
+  line-height: 1.25;
+}
+.raf-peek-by { color: var(--text-muted); }
+.raf-peek-facts, .raf-peek-status {
+  margin-top: 6px;
+  color: var(--text-faint);
+  font-size: var(--font-ui-small);
+}
+.raf-peek .raf-stars { margin: 6px 0 0; gap: 3px; color: var(--text-faint); }
+.raf-peek .raf-star { display: flex; }
+.raf-peek .raf-star svg { width: 15px; height: 15px; }
+.raf-peek button { width: 100%; margin-top: var(--size-4-3); }
+
+/* Taking something off the shelf and opening it */
+.raf-open {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  perspective: 1500px;
+}
+.raf-open-shade {
+  position: absolute;
+  inset: 0;
+  background: var(--background-primary);
+}
+.raf-open-stage {
+  position: relative;
+  width: var(--raf-w-px);
+  height: var(--raf-h-px);
+  transform-style: preserve-3d;
+}
+.raf-open-front {
+  position: relative;
+  width: calc(var(--raf-size) * var(--raf-w));
+  height: calc(var(--raf-size) * var(--raf-h));
+}
+/* Opened up, the disc is inside instead of beside it. */
+.raf-open-front.raf-cd { width: calc(var(--raf-size) * var(--raf-w) * 0.93); }
+.raf-open-front.raf-cd .raf-face { right: 0; }
+.raf-open-front.raf-cd > .raf-disc { display: none; }
+.raf-open-front.is-big .raf-face { box-shadow: 0 7px 16px -4px rgba(0, 0, 0, 0.4); }
+.raf-open-lid, .raf-open-leaf {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform-style: preserve-3d;
+}
+.raf-open-lid { transform: translateZ(4px); }
+.raf-open-lid > *, .raf-open-leaf > * {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+}
+.raf-open-back, .raf-page.is-back { transform: rotateY(180deg); }
+.raf-open-back {
+  border-radius: 4px 1px 1px 4px;
+  background: linear-gradient(270deg, rgba(0, 0, 0, 0.18), transparent 12%), #efe7d6;
+}
+.raf-open-back.is-movie, .raf-open-inside.is-movie {
+  background: linear-gradient(135deg, #2b2e34, #1a1c20);
+}
+.raf-open-back.is-bluray, .raf-open-inside.is-bluray {
+  background: linear-gradient(135deg, #2a6cb5, #17487f);
+}
+.raf-open-back.is-music, .raf-open-inside.is-music {
+  background: linear-gradient(135deg, #3a3e46, #24272c);
+}
+/* The booklet held in the lid. */
+.raf-open-back.is-movie::after, .raf-open-back.is-music::after {
+  content: "";
+  position: absolute;
+  inset: 6% 8%;
+  border-radius: 2px;
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.35), transparent 45%), repeating-linear-gradient(#c9ccd2 0 2px, #f1f2f4 2px 12px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.raf-open-inside {
+  position: absolute;
+  inset: 0;
+  border-radius: 1px 4px 4px 1px;
+  box-shadow: 0 18px 44px -12px rgba(0, 0, 0, 0.5);
+}
+.raf-open-inside .raf-disc {
+  right: calc(5% + var(--raf-nth, 0) * 3%);
+  width: 86%;
+  height: auto;
+}
+.raf-open-inside.is-music .raf-disc { right: calc(5% + var(--raf-nth, 0) * 5%); width: 80%; }
+.raf-open-inside .raf-disc img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.45;
+  mix-blend-mode: multiply;
+}
+.raf-page {
+  position: absolute;
+  inset: 1.5% 2% 1.5% 0;
+  padding: 14% 12%;
+  overflow: hidden;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(90deg, rgba(60, 40, 20, 0.22), transparent 10%), #faf5ea;
+  box-shadow: 1px 0 0 #e2d9c6, 2px 0 0 #faf5ea, 3px 0 0 #e2d9c6;
+  color: #3d352a;
+}
+.raf-open-leaf .raf-page { inset: 1.5% 2% 1.5% 0; }
+.raf-open-inside.is-book { background: var(--raf-cloth); }
+.raf-page-title {
+  margin-bottom: 12%;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: calc(var(--raf-size) * 0.055);
+  line-height: 1.25;
+  text-align: center;
+}
+.raf-page-lines {
+  height: 100%;
+  background:
+    linear-gradient(#faf5ea, #faf5ea) 100% calc(var(--raf-size) * 0.137) / 45% calc(var(--raf-size) * 0.028) no-repeat,
+    linear-gradient(#faf5ea, #faf5ea) 100% calc(var(--raf-size) * 0.417) / 30% calc(var(--raf-size) * 0.028) no-repeat,
+    repeating-linear-gradient(rgba(61, 53, 42, 0.36) 0 calc(var(--raf-size) * 0.006), transparent calc(var(--raf-size) * 0.006) calc(var(--raf-size) * 0.028));
+}
+.raf-cassette {
+  position: absolute;
+  inset: 10% 8%;
+  border-radius: 4px;
+  background: #3a3e46;
+}
+.raf-cassette-label { margin: 8% 8% 0; padding: 4%; overflow: hidden; background: #efe7d6; color: #3d352a; font-size: calc(var(--raf-size) * 0.04); text-overflow: ellipsis; white-space: nowrap; }
+.raf-reel { width: 34%; aspect-ratio: 1; margin: 10% auto 0; border: calc(var(--raf-size) * 0.02) dashed #efe7d6; border-radius: 50%; }
+
+/* Card at the top of a note */
 .raf-card {
   display: flex;
   gap: var(--size-4-5);
   align-items: flex-start;
   padding: var(--size-4-2) 0 var(--size-4-4);
 }
-.raf-card-cover {
+.raf-card .raf-item {
+  --raf-size: 200px;
   flex: none;
-  width: clamp(96px, 28%, 150px);
-  border-radius: 2px 6px 6px 2px;
-  box-shadow: 0 10px 22px -8px rgba(0, 0, 0, 0.45);
+  margin: 0;
 }
+.raf-card.is-music .raf-item { --raf-size: 230px; }
+.is-phone .raf-card .raf-item { --raf-size: 165px; }
 .raf-card-main {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--size-4-1);
 }
+.raf-card button.raf-card-edit {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  color: var(--text-faint);
+}
 .raf-card-title {
+  padding-inline-end: 32px;
   font-family: Georgia, "Times New Roman", serif;
   font-size: 1.45em;
   line-height: 1.2;
@@ -401,6 +694,187 @@ body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .inline-title {
 }
 .raf-scan-result button { margin-top: var(--size-4-2); }
 
+/* Choosing between books, films and albums */
+.raf-tabs {
+  display: flex;
+  gap: 2px;
+  margin-bottom: var(--size-4-3);
+  padding: 3px;
+  border-radius: var(--radius-m);
+  background: var(--background-modifier-border);
+}
+.modal .raf-tabs button {
+  flex: 1;
+  min-height: 34px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+.modal .raf-tabs button[aria-selected="true"] {
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+/* Adding something yourself */
+.raf-form-top {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-5);
+  padding-bottom: var(--size-4-4);
+}
+.raf-form-preview {
+  --raf-size: 165px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 175px;
+  height: 185px;
+}
+.raf-form-preview .raf-item { margin: 0; }
+.raf-form-cover {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--size-4-2);
+}
+.modal .raf-form-cover > * {
+  width: 100%;
+  min-width: 0;
+}
+.raf-form .setting-item-info { flex: 0 1 36%; }
+.raf-form .setting-item-control { flex: 1 1 0; }
+.raf-form .setting-item-control:has(textarea, input[type="text"]) > * { width: 100%; }
+@media (max-width: 480px) {
+  .raf-form-top { gap: var(--size-4-3); }
+  .modal .raf-form-preview { --raf-size: 130px; width: 138px; height: 145px; }
+}
+.is-phone .raf-form-preview { --raf-size: 130px; width: 138px; height: 145px; }
+
+/* Labels that go on every scan */
+.raf-labels {
+  display: grid;
+  gap: 6px;
+}
+.raf-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.raf-label-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+}
+.raf-label input[type="text"] {
+  flex: 0 1 5.5em;
+  width: 5.5em;
+  min-width: 0;
+  text-align: center;
+  font-weight: var(--font-semibold);
+}
+.raf-label button.clickable-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+}
+.raf-label-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.raf-label-add button {
+  height: auto;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: var(--font-ui-smaller);
+}
+.raf-label-add input {
+  flex: 1;
+  min-width: 8em;
+  height: 30px;
+  font-size: var(--font-ui-smaller);
+}
+.raf-scan-labels {
+  display: grid;
+  gap: 6px;
+  margin-bottom: var(--size-4-3);
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+/* Scan hub */
+.raf-hub {
+  padding: var(--size-4-4) clamp(12px, 3vw, 32px) var(--size-4-12);
+  container-type: inline-size;
+}
+.raf-hub-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-4);
+}
+.raf-hub-stats { display: flex; flex-wrap: wrap; gap: var(--size-4-6); }
+.raf-stat-n {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.8em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.raf-stat-text, .raf-hub-hint {
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+.raf-stat.is-wrong .raf-stat-n { color: var(--text-error); }
+.raf-hub-buttons { display: flex; flex-wrap: wrap; gap: var(--size-4-2); }
+.raf-hub-title { font-weight: var(--font-semibold); }
+.raf-hub-all, .raf-hub-card, .raf-hub-trouble:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-4);
+  padding: var(--size-4-4);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-l);
+}
+.raf-hub.is-empty .raf-hub-all { display: none; }
+.raf-hub-trouble:not(:empty) { border-color: var(--color-orange); }
+.raf-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
+  gap: 0 var(--size-4-4);
+}
+.raf-hub-none { grid-column: 1 / -1; padding: 12vh 0; text-align: center; color: var(--text-muted); }
+.raf-hub-card-head { display: flex; align-items: center; gap: var(--size-4-2); min-height: 30px; }
+.raf-hub-name { font-weight: var(--font-semibold); }
+.raf-hub-count, .raf-hub-trouble .raf-hub-card-head button { margin-inline-start: auto; }
+.raf-hub-count { color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.raf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.raf-dot.is-on { background: var(--color-green); }
+.raf-hub-warn { color: var(--text-warning); }
+.raf-hub-scan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding: 6px 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.raf-hub-scan.is-link { cursor: pointer; }
+.raf-hub-scan-text { flex: 1; min-width: 0; }
+.raf-hub-scan-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.raf-hub-icon { display: flex; color: var(--text-faint); }
+.raf-hub-scan.is-added .raf-hub-icon { color: var(--color-green); }
+.raf-hub-scan.is-exists .raf-hub-icon { color: var(--interactive-accent); }
+.raf-hub-scan.is-missing .raf-hub-icon, .raf-hub-scan.is-failed .raf-hub-icon { color: var(--color-orange); }
+.raf-hub-scan.is-busy .raf-hub-icon { animation: raf-spin 1.2s linear infinite; }
+@keyframes raf-spin { to { transform: rotate(360deg); } }
+.raf-hub-fix { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+
 /* Search */
 .raf-search-form {
   display: flex;
@@ -436,6 +910,7 @@ body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .inline-title {
   border-radius: 1px 3px 3px 1px;
   background: var(--background-modifier-border);
 }
+.raf-search-cover.is-square { height: 46px; border-radius: 2px; }
 .raf-search-cover img {
   width: 100%;
   height: 100%;
@@ -484,12 +959,19 @@ div.raf-search-hit.is-loading {
 }
 
 /* Settings */
+.raf-sources-kind {
+  margin-top: var(--size-4-4);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
 .raf-sources .raf-key {
   padding-inline-start: var(--size-4-6);
   border-top: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .raf-face, .raf-spine { transition: none; }
+  .raf-face, .raf-spine, .raf-disc { transition: none; }
   .raf-scan-line, .raf-search-hit.is-loading { animation: none; }
 }

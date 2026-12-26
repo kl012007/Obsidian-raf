@@ -1,0 +1,214 @@
+import { ItemView, setIcon, WorkspaceLeaf } from "obsidian";
+import { toIsbn13, withCode } from "./book";
+import { LabelEditor } from "./label-editor";
+import { Label, labelText } from "./labels";
+import type RafPlugin from "./main";
+import type { Scan } from "./sync";
+
+export const HUB = "raf-hub";
+
+const ICON: Record<Scan["state"], string> = { busy: "loader", added: "check", exists: "copy-check", missing: "circle-help", failed: "triangle-alert" };
+const WORD: Record<Scan["state"], string> = { busy: "Looking it up…", added: "Added", exists: "Was here already", missing: "No source knows it", failed: "Couldn't look it up" };
+
+/** Live overview of every scanner: what each one scanned last, what it writes on it, and what went wrong. */
+export class HubView extends ItemView {
+  private editors = new Map<string, LabelEditor>();
+  private cards = new Map<string, HTMLElement>();
+  private stats!: HTMLElement;
+  private grid!: HTMLElement;
+  private trouble!: HTMLElement;
+  private queued = false;
+
+  constructor(leaf: WorkspaceLeaf, private plugin: RafPlugin) {
+    super(leaf);
+  }
+  getViewType(): string {
+    return HUB;
+  }
+  getDisplayText(): string {
+    return "Scan hub";
+  }
+  getIcon(): string {
+    return "scan-barcode";
+  }
+
+  async onOpen(): Promise<void> {
+    const { sync } = this.plugin;
+    const el = this.contentEl;
+    el.empty();
+    el.addClass("raf-hub");
+    const head = el.createDiv("raf-hub-head");
+    this.stats = head.createDiv("raf-hub-stats");
+    const buttons = head.createDiv("raf-hub-buttons");
+    const button = (text: string, run: () => void, cls = "") => buttons.createEl("button", { text, cls }).addEventListener("click", run);
+    button("Open the scanners", () => sync.askForScanner(), "mod-cta");
+    button("Connect a scanner", () => sync.open());
+    button("Scan here", () => this.plugin.openScanner());
+
+    const all = el.createDiv("raf-hub-all");
+    all.createDiv({ cls: "raf-hub-title", text: "On every scanner" });
+    all.createDiv({ cls: "raf-hub-hint", text: "Written on everything that is scanned. Each scanner can also have its own, changed here or on the device." });
+    this.editor("", all);
+    this.trouble = el.createDiv("raf-hub-trouble");
+    this.grid = el.createDiv("raf-hub-grid");
+    this.registerEvent(sync.on("change", () => this.later()));
+    this.draw();
+  }
+
+  async onClose(): Promise<void> {
+    this.editors.clear();
+    this.cards.clear();
+  }
+
+  /** A burst of scans draws once. */
+  private later(): void {
+    if (this.queued) return;
+    this.queued = true;
+    window.setTimeout(() => {
+      this.queued = false;
+      if (this.contentEl.isConnected) this.draw();
+    }, 50);
+  }
+
+  /** The devices to show: connected ones, and any that scanned something. */
+  private scanners(): string[] {
+    const { sync } = this.plugin;
+    const ids = [...sync.ready.map((p) => p.id as string).filter((id) => id !== sync.me), ...sync.scans.map((s) => s.by)];
+    return [...new Set(ids)].sort((a, b) => Number(a === sync.me) - Number(b === sync.me) || this.name(a).localeCompare(this.name(b)) || a.localeCompare(b));
+  }
+
+  private name(id: string): string {
+    const { sync } = this.plugin;
+    return id === sync.me ? "This device" : (sync.names.get(id) ?? "A device");
+  }
+
+  /** `id` is empty for the labels of all scanners together. */
+  private editor(id: string, parent: HTMLElement): void {
+    const { sync } = this.plugin;
+    const get = (): Label[] => {
+      if (id) return sync.labelsOf(id).list;
+      // The ones that every scanner agrees on.
+      const lists = this.scanners().map((s) => sync.labelsOf(s).list);
+      return (lists[0] ?? []).filter((l) => lists.every((list) => list.some((x) => x.name === l.name && x.value === l.value)));
+    };
+    const set = (list: Label[]) => {
+      if (id) return sync.setLabels(id, list);
+      const gone = get().filter((l) => !list.some((x) => x.name === l.name));
+      for (const s of this.scanners()) {
+        const own = sync.labelsOf(s).list.filter((l) => !gone.some((x) => x.name === l.name));
+        sync.setLabels(s, [...own.map((l) => list.find((x) => x.name === l.name) ?? l), ...list.filter((l) => !own.some((x) => x.name === l.name))]);
+      }
+    };
+    this.editors.set(id, this.addChild(new LabelEditor(parent, { get, set })));
+  }
+
+  private draw(): void {
+    const { sync } = this.plugin;
+    const ids = this.scanners();
+    const count = (test: (s: Scan) => boolean) => sync.scans.filter(test).length;
+    const wrong = sync.scans.filter((s) => s.state === "missing" || s.state === "failed");
+
+    this.stats.empty();
+    const stat = (n: number, text: string, cls = "") => {
+      const box = this.stats.createDiv(`raf-stat ${cls}`);
+      box.createDiv({ cls: "raf-stat-n", text: String(n) });
+      box.createDiv({ cls: "raf-stat-text", text });
+    };
+    stat(sync.ready.filter((p) => p.id !== sync.me).length, "connected");
+    stat(sync.scans.length, "scanned");
+    stat(count((s) => s.state === "added"), "added");
+    stat(count((s) => s.state === "busy"), "in progress");
+    stat(wrong.length, "need you", wrong.length ? "is-wrong" : "");
+
+    this.contentEl.toggleClass("is-empty", !ids.length);
+    this.drawTrouble(wrong);
+    for (const [id, card] of this.cards) {
+      if (ids.includes(id)) continue;
+      card.remove();
+      const editor = this.editors.get(id);
+      if (editor) this.removeChild(editor);
+      this.editors.delete(id);
+      this.cards.delete(id);
+    }
+    this.grid.querySelector(".raf-hub-none")?.remove();
+    if (!ids.length) {
+      const none = this.grid.createDiv("raf-hub-none");
+      none.createDiv({ cls: "raf-welcome-title", text: "No scanner yet" });
+      none.createEl("p", { text: "Connect one or more phones with LAN Link, then open their scanners from here." });
+    }
+    for (const id of ids) this.drawCard(id);
+    this.editors.forEach((e) => e.update());
+  }
+
+  private drawCard(id: string): void {
+    const { sync } = this.plugin;
+    let card = this.cards.get(id);
+    if (!card) {
+      card = this.grid.createDiv("raf-hub-card");
+      card.createDiv("raf-hub-card-head");
+      this.editor(id, card);
+      card.createDiv("raf-hub-list");
+      this.cards.set(id, card);
+    }
+    const [head, list] = [card.querySelector<HTMLElement>(".raf-hub-card-head"), card.querySelector<HTMLElement>(".raf-hub-list")];
+    if (!head || !list) return;
+    const peer = sync.ready.find((p) => p.id === id);
+    const scans = sync.scans.filter((s) => s.by === id);
+    head.empty();
+    head.createSpan({ cls: `raf-dot${peer || id === sync.me ? " is-on" : ""}` });
+    head.createSpan({ cls: "raf-hub-name", text: this.name(id) });
+    head.createSpan({ cls: "raf-hub-count", text: peer || id === sync.me ? `${scans.length} scanned` : `${scans.length} scanned · away` });
+    if (peer) {
+      const b = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": `Open the scanner on ${peer.name}` } });
+      setIcon(b, "scan-barcode");
+      b.addEventListener("click", () => sync.askForScanner([peer]));
+    }
+    list.empty();
+    if (!scans.length) list.createDiv({ cls: "raf-hub-hint", text: "Nothing scanned yet." });
+    for (const s of scans.slice(0, 8)) this.drawScan(list, s);
+  }
+
+  private drawScan(list: HTMLElement, s: Scan): HTMLElement {
+    const row = list.createDiv(`raf-hub-scan is-${s.state}`);
+    setIcon(row.createSpan("raf-hub-icon"), ICON[s.state]);
+    const text = row.createDiv("raf-hub-scan-text");
+    text.createDiv({ cls: "raf-hub-scan-title", text: s.title ?? s.code });
+    text.createDiv({ cls: "raf-hub-hint", text: [WORD[s.state], labelText(s.labels)].filter(Boolean).join(" · ") });
+    row.createSpan({ cls: "raf-hub-hint", text: new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
+    const file = s.path ? this.app.vault.getFileByPath(s.path) : null;
+    if (file) {
+      row.addClass("is-link");
+      row.addEventListener("click", () => void this.plugin.openBook(file, "tab"));
+    }
+    return row;
+  }
+
+  private drawTrouble(wrong: Scan[]): void {
+    const { sync } = this.plugin;
+    const el = this.trouble;
+    el.empty();
+    for (const { name } of sync.silent) el.createDiv({ cls: "raf-hub-warn", text: `${name} is connected, but Raf isn't answering there. Turn it on or update it.` });
+    if (!wrong.length) return;
+    const head = el.createDiv("raf-hub-card-head");
+    head.createSpan({ cls: "raf-hub-title", text: "These need you" });
+    const failed = wrong.filter((s) => s.state === "failed");
+    if (failed.length > 1) head.createEl("button", { text: `Try ${failed.length} again` }).addEventListener("click", () => failed.forEach((s) => this.retry(s)));
+    for (const s of wrong.slice(0, 50)) {
+      const row = this.drawScan(el, s);
+      row.querySelector(".raf-hub-scan-text .raf-hub-hint")?.prepend(`${this.name(s.by)} · `);
+      const buttons = row.createDiv("raf-hub-fix");
+      const button = (text: string, run: () => void) => buttons.createEl("button", { text }).addEventListener("click", run);
+      button("Try again", () => this.retry(s));
+      button("Search by name", () => this.plugin.openSearch("", s.code));
+      button("Add it yourself", () => this.plugin.openForm(withCode({ source: "", kind: toIsbn13(s.code) ? "book" : "movie" }, s.code)));
+      button("Dismiss", () => {
+        sync.scans.remove(s);
+        sync.trigger("change");
+      });
+    }
+  }
+
+  private retry(s: Scan): void {
+    void this.plugin.sync.add(s.by, s.code, s.labels, s);
+  }
+}

@@ -31,6 +31,7 @@ const volumes = async (q: string, key: string, max: number): Promise<BookData[]>
 export const google: Provider = {
   id: "google",
   name: "Google Books",
+  kinds: ["book"],
   about: "Wide catalogue with descriptions, in Turkish and English.",
   key: {
     required: false,

@@ -1,0 +1,188 @@
+import { Modal, Notice, Platform, Setting, TFile } from "obsidian";
+import { BookData, httpsUrl, names, toCode, withCode } from "./book";
+import { shrink } from "./decode";
+import { draw, lookOf } from "./item";
+import { isBig, Kind, KIND, KINDS } from "./kinds";
+import type { Picture } from "./library";
+import type RafPlugin from "./main";
+
+export function kindTabs(parent: HTMLElement, current: Kind, pick: (k: Kind) => void): void {
+  const tabs = parent.createDiv({ cls: "raf-tabs", attr: { role: "tablist" } });
+  for (const k of KINDS) {
+    const b = tabs.createEl("button", { text: KIND[k].one, type: "button", attr: { role: "tab", "aria-selected": String(k === current) } });
+    b.addEventListener("click", () => {
+      tabs.findAll("button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+      pick(k);
+    });
+  }
+}
+
+/** For adding something no source knows, with your own cover, or changing what a note says. */
+export class FormModal extends Modal {
+  private book: BookData;
+  private code: string;
+  /** undefined keeps the cover as it is, null removes it. */
+  private picture: Picture | null | undefined;
+  private shown: string | null;
+  private preview!: HTMLElement;
+
+  constructor(private plugin: RafPlugin, private from: TFile | BookData) {
+    super(plugin.app);
+    const file = from instanceof TFile ? from : null;
+    this.book = from instanceof TFile ? plugin.library.read(from) : { kind: "book", ...from };
+    this.code = this.book.isbn ?? this.book.barcode ?? "";
+    this.shown = file ? plugin.library.coverSrc(file) : (this.book.cover ?? null);
+  }
+
+  private get kind(): Kind {
+    return this.book.kind ?? "book";
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("raf-form");
+    this.setTitle(this.from instanceof TFile ? "Edit details" : "Add it yourself");
+    this.drawForm();
+  }
+
+  onClose(): void {
+    this.release();
+    this.contentEl.empty();
+  }
+
+  /** Frees the preview of a chosen photo. */
+  private release(): void {
+    if (this.shown?.startsWith("blob:")) URL.revokeObjectURL(this.shown);
+  }
+
+  private show(): void {
+    this.preview.empty();
+    const { title, authors, format, discs, edition, big } = this.book;
+    draw(this.preview.createDiv("raf-item"), lookOf({ type: this.kind, format, discs, edition, big }, title || "Title", authors?.join(", ") ?? "", this.shown));
+  }
+
+  private drawForm(): void {
+    const { contentEl: el, book: b, kind } = this;
+    const info = KIND[kind];
+    el.empty();
+    if (!(this.from instanceof TFile)) {
+      kindTabs(el, kind, (k) => {
+        this.book = { ...b, kind: k, format: undefined };
+        this.drawForm();
+      });
+    }
+
+    const top = el.createDiv("raf-form-top");
+    this.preview = top.createDiv("raf-form-preview");
+    const cover = top.createDiv("raf-form-cover");
+    const choose = (label: string, camera: boolean) => {
+      const input = cover.createEl("input", { type: "file" });
+      input.accept = "image/*";
+      if (camera) input.setAttribute("capture", "environment");
+      input.hide();
+      input.addEventListener("change", () => void this.take(input.files?.[0]));
+      cover.createEl("button", { text: label, type: "button" }).addEventListener("click", () => input.click());
+    };
+    choose("Choose a cover", false);
+    if (Platform.isMobile) choose("Take a photo", true);
+    const link = cover.createEl("input", { type: "text", placeholder: "Or paste an image link" });
+    link.inputMode = "url";
+    link.addEventListener("change", () => {
+      const url = httpsUrl(link.value.trim());
+      if (url) this.setPicture(url, url);
+      else if (link.value.trim()) new Notice("That isn't a web address of an image.");
+    });
+    if (this.shown) {
+      cover.createEl("button", { text: "Remove cover", type: "button" }).addEventListener("click", () => {
+        this.setPicture(null, null);
+        this.drawForm();
+      });
+    }
+    this.show();
+
+    const text = (name: string, value: string | undefined, set: (v: string) => void, desc = "") =>
+      new Setting(el).setName(name).setDesc(desc).addText((t) =>
+        t.setValue(value ?? "").onChange((v) => {
+          set(v.trim());
+          this.show();
+        })
+      );
+    const number = (name: string, key: "year" | "pages" | "minutes" | "discs") =>
+      text(name, b[key]?.toString(), (v) => (b[key] = Math.round(Number(v)) || undefined)).then((s) => s.controlEl.querySelector("input")?.setAttribute("inputmode", "numeric"));
+    const list = (name: string, key: "authors" | "genres" | "cast") =>
+      text(name, b[key]?.join(", "), (v) => (b[key] = names(v.split(","))), "Separate several with commas.");
+
+    text("Title", b.title, (v) => (b.title = v));
+    list(info.creatorLabel, "authors");
+    text(info.makerLabel, b.publisher, (v) => (b.publisher = v || undefined));
+    number("Year", "year");
+    if (kind === "book") number("Pages", "pages");
+    else number("Minutes", "minutes");
+    new Setting(el).setName("Format").addDropdown((d) => {
+      d.addOption("", "—");
+      for (const f of new Set([...info.formats, ...(b.format ? [b.format] : [])])) d.addOption(f, f);
+      d.setValue(b.format ?? "").onChange((v) => {
+        b.format = v || undefined;
+        this.show();
+      });
+    });
+    if (kind !== "book") {
+      number("Discs", "discs");
+      text("Edition", b.edition, (v) => (b.edition = v || undefined), "Such as Special Edition, Steelbook or Box Set.");
+      new Setting(el).setName("Bigger case").setDesc("Special editions and sets of discs get one by themselves.").addToggle((t) =>
+        t.setValue(isBig({ ...b, type: kind })).onChange((v) => {
+          b.big = v;
+          this.show();
+        })
+      );
+      if (kind === "movie") list("Cast", "cast");
+    }
+    list("Genres", "genres");
+    text(kind === "book" ? "ISBN" : "Barcode", this.code, (v) => (this.code = v));
+    if (!(this.from instanceof TFile)) {
+      new Setting(el).setName("Description").addTextArea((t) => t.setValue(b.description ?? "").onChange((v) => (b.description = v.trim() || undefined)));
+    }
+    new Setting(el).addButton((x) => x.setButtonText(this.from instanceof TFile ? "Save" : "Put it on the shelf").setCta().onClick(() => void this.save(x.buttonEl)));
+  }
+
+  private setPicture(picture: Picture | null, shown: string | null): void {
+    this.release();
+    this.picture = picture;
+    this.shown = shown;
+    this.show();
+  }
+
+  private async take(file?: File): Promise<void> {
+    if (!file) return;
+    try {
+      const small = await shrink(file, 1000);
+      this.setPicture(await small.arrayBuffer(), URL.createObjectURL(small));
+    } catch {
+      new Notice("That picture can't be read. Try a JPEG or PNG.");
+    }
+  }
+
+  private async save(button: HTMLButtonElement): Promise<void> {
+    const code = this.code ? toCode(this.code) : null;
+    if (!this.book.title) return void new Notice("Give it a title first.");
+    if (this.code && !code) return void new Notice("That isn't a complete code. Check the digits, or leave it empty.");
+    const { library } = this.plugin;
+    const book = code ? withCode(this.book, code) : { ...this.book, isbn: undefined, barcode: undefined };
+    button.disabled = true;
+    try {
+      if (this.from instanceof TFile) {
+        await library.edit(this.from, book, this.picture);
+        this.close();
+        return;
+      }
+      if (this.picture === null) delete book.cover;
+      const { state, title, file } = await library.add(book, undefined, this.picture ?? undefined);
+      if (state === "exists") return void new Notice(`${title} is already on your shelf`);
+      this.close();
+      if (file) await this.plugin.added(file, code ?? undefined);
+    } catch (e) {
+      new Notice(`Couldn't save it: ${(e as Error).message}`);
+    } finally {
+      button.disabled = false;
+    }
+  }
+}

@@ -32,6 +32,7 @@ interface Doc {
 export const openLibrary: Provider = {
   id: "openlibrary",
   name: "Open Library",
+  kinds: ["book"],
   about: "Free and open, no key. Good for English, decent for Turkish.",
 
   async byIsbn(isbn) {

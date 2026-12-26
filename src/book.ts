@@ -1,6 +1,13 @@
-/** What a source knows about a book. Every field except the source is optional, so sources can fill each other's gaps. */
+import type { Kind } from "./kinds";
+
+/**
+ * What a source knows about a book, film or album. Every field except the source is optional, so sources
+ * can fill each other's gaps. `authors` also holds directors and artists, and `publisher` studios and labels.
+ */
 export interface BookData {
   source: string;
+  /** Missing means a book. */
+  kind?: Kind;
   title?: string;
   subtitle?: string;
   originalTitle?: string;
@@ -10,6 +17,16 @@ export interface BookData {
   year?: number;
   pages?: number;
   isbn?: string;
+  /** EAN-13, for films and albums. */
+  barcode?: string;
+  minutes?: number;
+  format?: string;
+  discs?: number;
+  edition?: string;
+  /** Set by hand when it comes in a bigger case than its details suggest. */
+  big?: boolean;
+  cast?: string[];
+  tracks?: string[];
   language?: string;
   genres?: string[];
   description?: string;
@@ -20,11 +37,11 @@ export interface BookData {
   covers?: string[];
 }
 
-export type BookField = Exclude<keyof BookData, "source" | "covers">;
+export type BookField = Exclude<keyof BookData, "source" | "covers" | "kind" | "big">;
 
 export const FIELDS: BookField[] = [
   "title", "subtitle", "originalTitle", "authors", "translators", "publisher", "year",
-  "pages", "isbn", "language", "genres", "description", "cover", "url",
+  "pages", "isbn", "barcode", "minutes", "format", "discs", "edition", "cast", "tracks", "language", "genres", "description", "cover", "url",
 ];
 
 /** Returns a valid ISBN-13, or null. ISBN-10 is converted. Accepts spaces, hyphens and an "ISBN" prefix. */
@@ -48,6 +65,24 @@ function check13(stem: string): string {
   const sum = [...stem].reduce((n, c, i) => n + +c * (i % 2 ? 3 : 1), 0);
   return String((10 - (sum % 10)) % 10);
 }
+
+/** A product's barcode as 13 digits. American codes have 12, or 11 when a zero in front got lost because it was read as a number. */
+export function toEan13(input: unknown): string | null {
+  const s = String(input ?? "").replace(/[\s-]/g, "");
+  if (!/^\d{11,13}$/.test(s)) return null;
+  const ean = s.padStart(13, "0");
+  return check13(ean.slice(0, 12)) === ean[12] ? ean : null;
+}
+
+/** The code a product is known by: its ISBN, or else its barcode. */
+export const toCode = (input: unknown): string | null => toIsbn13(input) ?? toEan13(input);
+export const codeOf = (b: BookData): string | undefined => b.isbn ?? b.barcode;
+
+/** Saves a scanned code under the right name. Only books have ISBNs, and some have another barcode as well. */
+export const withCode = (b: BookData, code: string): BookData => {
+  const book = (b.kind ?? "book") === "book";
+  return book && toIsbn13(code) ? { ...b, isbn: code } : { ...b, isbn: book ? b.isbn : undefined, barcode: code };
+};
 
 /** Finds an ISBN anywhere in a text, such as a web address inside a QR code. */
 export function findIsbn(text: string): string | null {
@@ -163,6 +198,8 @@ export interface MergedBook {
 /** Takes each field from the first source that has it. `books` must already be in rank order. */
 export function mergeBooks(books: BookData[]): MergedBook {
   const book: BookData = { source: names(books.flatMap((b) => b.source.split(", ")))?.join(", ") ?? "" };
+  const kind = books.find((b) => b.kind)?.kind;
+  if (kind) book.kind = kind;
   const from: MergedBook["from"] = {};
   for (const field of FIELDS) {
     const hit = books.find((b) => !isEmpty(b[field]));
@@ -178,6 +215,9 @@ export function mergeBooks(books: BookData[]): MergedBook {
 /** Whether two results without a shared ISBN look like the same book. */
 export function sameWork(a: BookData, b: BookData): boolean {
   if (!a.title || !b.title || fold(a.title) !== fold(b.title)) return false;
+  if ((a.kind ?? "book") !== (b.kind ?? "book")) return false;
+  // Films get remade under the same name.
+  if (a.kind === "movie" && a.year && b.year && Math.abs(a.year - b.year) > 1) return false;
   if (!a.authors?.length || !b.authors?.length) return true;
   const surname = (n: string) => fold(n).split(" ").pop();
   return a.authors.some((x) => b.authors?.some((y) => surname(x) === surname(y)));

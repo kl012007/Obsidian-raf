@@ -1,14 +1,17 @@
-import { BookData, fold, isTurkishIsbn, mergeBooks, MergedBook, sameWork } from "./book";
-import { Provider, PROVIDERS } from "./providers";
+import { BookData, codeOf, fold, isTurkishIsbn, mergeBooks, MergedBook, sameWork, toIsbn13, withCode } from "./book";
+import { Kind, KINDS } from "./kinds";
+import { Provider, PROVIDERS, providersOf } from "./providers";
 
 export interface SourceSetting {
   id: string;
   on: boolean;
 }
 
+/** In rank order for each kind: earlier sources win when several know the same field. */
+export type Sources = Record<Kind, SourceSetting[]>;
+
 export interface LookupOptions {
-  /** In rank order: earlier sources win when several know the same field. */
-  sources: SourceSetting[];
+  sources: Sources;
   /** Ranks Turkish stores last for books that aren't Turkish. */
   smartTurkish: boolean;
   keyFor(id: string): string;
@@ -22,17 +25,21 @@ export interface SourceReport {
 }
 
 /** Keeps the saved order, drops sources that no longer exist and adds new ones at the end. */
-export function normalizeSources(saved: unknown): SourceSetting[] {
-  const out: SourceSetting[] = [];
-  for (const s of Array.isArray(saved) ? (saved as Partial<SourceSetting>[]) : []) {
-    if (PROVIDERS.some((p) => p.id === s?.id) && !out.some((o) => o.id === s.id)) out.push({ id: s.id as string, on: s.on !== false });
-  }
-  for (const p of PROVIDERS) if (!out.some((o) => o.id === p.id)) out.push({ id: p.id, on: true });
-  return out;
+export function normalizeSources(saved: unknown): Sources {
+  const all = (saved ?? {}) as Partial<Record<Kind, unknown>>;
+  return Object.fromEntries(KINDS.map((kind) => {
+    const out: SourceSetting[] = [];
+    const list = all[kind];
+    for (const s of Array.isArray(list) ? (list as Partial<SourceSetting>[]) : []) {
+      if (providersOf(kind).some((p) => p.id === s?.id) && !out.some((o) => o.id === s.id)) out.push({ id: s.id as string, on: s.on !== false });
+    }
+    for (const p of providersOf(kind)) if (!out.some((o) => o.id === p.id)) out.push({ id: p.id, on: true });
+    return [kind, out];
+  })) as Sources;
 }
 
-export function ranked(opts: LookupOptions, isbn?: string): Provider[] {
-  const list = opts.sources.filter((s) => s.on).flatMap((s) => PROVIDERS.find((p) => p.id === s.id) ?? []);
+export function ranked(opts: LookupOptions, kind: Kind = "book", isbn?: string): Provider[] {
+  const list = opts.sources[kind].filter((s) => s.on).flatMap((s) => PROVIDERS.find((p) => p.id === s.id) ?? []);
   if (!isbn || !opts.smartTurkish || isTurkishIsbn(isbn)) return list;
   return [...list.filter((p) => !p.turkish), ...list.filter((p) => p.turkish)];
 }
@@ -63,17 +70,62 @@ async function ask<T>(
   return { results, report };
 }
 
-export interface IsbnResult extends MergedBook {
+export interface LookupResult extends MergedBook {
   report: SourceReport[];
 }
 
 /** Asks every source at once and combines the answers. `book` has no title if nobody knew the ISBN. */
-export async function lookupIsbn(isbn: string, opts: LookupOptions): Promise<IsbnResult> {
-  const { results, report } = await ask(ranked(opts, isbn), opts, (p, key) => p.byIsbn(isbn, key), (b) => !!b?.title);
+export async function lookupIsbn(isbn: string, opts: LookupOptions): Promise<LookupResult> {
+  const { results, report } = await ask(
+    ranked(opts, "book", isbn).filter((p) => p.byIsbn), opts, async (p, key) => (await p.byIsbn?.(isbn, key)) ?? null, (b) => !!b?.title
+  );
   const merged = mergeBooks(results.flatMap((r) => r.result ?? []));
   merged.book.isbn = isbn;
   return { ...merged, report };
 }
+
+/** For films and albums. When a source only knows the name on the box, the others are asked about that name. */
+export async function lookupBarcode(ean: string, opts: LookupOptions, byName = true): Promise<LookupResult> {
+  const asked = [...new Set([...ranked(opts, "music"), ...ranked(opts, "movie")])].filter((p) => p.byBarcode);
+  const { results, report } = await ask(asked, opts, async (p, key) => (await p.byBarcode?.(ean, key)) ?? null, (b) => !!b?.title);
+  const found = results.flatMap((r) => r.result ?? []);
+  const kind = found[0]?.kind;
+  let merged = mergeBooks(found.filter((b) => b.kind === kind));
+  const { book } = merged;
+  if (kind && byName && !book.authors?.length) {
+    const match = await bestMatch(book, kind, opts).catch(() => null);
+    // How it is packaged comes from the barcode, everything else from the better source.
+    if (match) merged = mergeBooks([{ ...match, format: undefined, discs: undefined, edition: undefined }, book]);
+  }
+  return { book: { ...merged.book, isbn: undefined, barcode: ean }, from: merged.from, report };
+}
+
+/** Finds what is named on a box. Rather nothing than the wrong film or album. */
+async function bestMatch(book: BookData, kind: Kind, opts: LookupOptions): Promise<BookData | null> {
+  const words = (s?: string) => fold(s ?? "").split(" ").filter(Boolean);
+  const box = words(book.title);
+  const { hits } = await searchText(book.title ?? "", opts, kind);
+  const fitting = hits.filter(({ merged: m }) => {
+    const title = words(m.title);
+    if (!title.length || !title.every((w) => box.includes(w))) return false;
+    if (kind === "movie" && m.year && book.year && Math.abs(m.year - book.year) > 1) return false;
+    // "Pink Floyd - The Wall" is on the box of "The Wall", but "The Matrix Reloaded" isn't on that of "The Matrix".
+    const known = new Set([...title, ...words(m.authors?.join(" ")), "new", "movie", "film"]);
+    return box.every((w) => known.has(w));
+  });
+  const most = Math.max(0, ...fitting.map(({ merged: m }) => words(m.title).length));
+  const [best, ...rest] = fitting.filter(({ merged: m }) => words(m.title).length === most);
+  if (!best) return null;
+  // Remakes, and albums that several artists have. The box would have to tell which one it is.
+  const { merged } = best;
+  const unclear = rest.some(({ merged: m }) =>
+    kind === "movie" ? !!m.year && !!merged.year && Math.abs(m.year - merged.year) > 1 : fold(m.authors?.[0] ?? "") !== fold(merged.authors?.[0] ?? "")
+  );
+  return unclear ? null : completeHit(best, opts);
+}
+
+export const lookupCode = (code: string, opts: LookupOptions): Promise<LookupResult> =>
+  toIsbn13(code) ? lookupIsbn(code, opts) : lookupBarcode(code, opts);
 
 export interface SearchHit {
   /** One entry per source, in rank order. */
@@ -81,8 +133,10 @@ export interface SearchHit {
   merged: BookData;
 }
 
-export async function searchText(query: string, opts: LookupOptions): Promise<{ hits: SearchHit[]; report: SourceReport[] }> {
-  const { results, report } = await ask(ranked(opts), opts, (p, key) => p.byText(query, key), (l) => l.length > 0);
+export async function searchText(query: string, opts: LookupOptions, kind: Kind = "book"): Promise<{ hits: SearchHit[]; report: SourceReport[] }> {
+  const { results, report } = await ask(
+    ranked(opts, kind).filter((p) => p.byText), opts, async (p, key) => (await p.byText?.(query, key, kind)) ?? [], (l) => l.length > 0
+  );
   for (const r of results) r.result = dropRepeats(r.result);
   const groups: BookData[][] = [];
   // Take everyone's first result, then everyone's second, so no source fills the list alone.
@@ -91,7 +145,7 @@ export async function searchText(query: string, opts: LookupOptions): Promise<{ 
     for (const { result } of results) {
       const book = result[i];
       if (!book?.title) continue;
-      const group = groups.find((g) => fits(g, book) && book.isbn && g.some((b) => b.isbn === book.isbn)) ?? groups.find((g) => fits(g, book));
+      const group = groups.find((g) => fits(g, book) && codeOf(book) && g.some((b) => codeOf(b) === codeOf(book))) ?? groups.find((g) => fits(g, book));
       if (group) group.push(book);
       else groups.push([book]);
     }
@@ -119,36 +173,41 @@ function relevant(query: string, hits: SearchHit[]): SearchHit[] {
 function dropRepeats(books: BookData[]): BookData[] {
   const seen = new Set<string>();
   return books.filter((b) => {
-    const key = [b.title, b.authors?.[0], b.publisher, b.year, b.isbn].map((x) => fold(String(x ?? ""))).join("|");
+    const key = [b.title, b.authors?.[0], b.publisher, b.year, codeOf(b), b.format].map((x) => fold(String(x ?? ""))).join("|");
     return !seen.has(key) && seen.add(key);
   });
 }
 
-/** Different ISBNs are different editions, and one source never lists the same book twice. */
+/** Different codes are different editions, and one source never lists the same book twice. */
 function fits(group: BookData[], book: BookData): boolean {
   if (group.some((g) => g.source === book.source)) return false;
-  const isbn = group.find((g) => g.isbn)?.isbn;
-  if (isbn && book.isbn) return isbn === book.isbn;
+  const code = group.map(codeOf).find((c) => c);
+  if (code && codeOf(book)) return code === codeOf(book);
   // Everyone in it, or a result without an author would join two authors' books.
   return group.every((g) => sameWork(g, book));
 }
 
-/** Fills in a search result: by ISBN from everyone when there is one, and from each source's own page. */
-export async function completeHit(hit: SearchHit, opts: LookupOptions): Promise<BookData> {
+/**
+ * Fills in a search result: by its code from everyone when there is one, and from each source's own page.
+ * `code` is what the user scanned, when no source knew it. The result is saved under that code.
+ */
+export async function completeHit(hit: SearchHit, opts: LookupOptions, code?: string): Promise<BookData> {
+  const shown = codeOf(hit.merged);
   const detailed = await Promise.all(
     hit.books.map(async (b) => {
       const p = PROVIDERS.find((x) => x.name === b.source);
-      if (!p?.details) return b;
-      const more = await p.details(b, p.key ? opts.keyFor(p.id) : "").catch(() => null);
-      return more ? mergeBooks([more, b]).book : b;
+      const more = await p?.details?.(b, p.key ? opts.keyFor(p.id) : "").catch(() => null);
+      // A page about another edition than the one that was shown is no use.
+      if (!more || (shown && codeOf(more) && codeOf(more) !== shown)) return b;
+      return mergeBooks([more, b]).book;
     })
   );
-  // Details can reveal that a source meant another edition. The one that was shown is the one to save.
-  const isbn = hit.merged.isbn ?? detailed.find((b) => b.isbn)?.isbn;
-  const own = mergeBooks(detailed.filter((b) => !b.isbn || b.isbn === isbn)).book;
-  if (!own.isbn) return own;
-  const { book } = await lookupIsbn(own.isbn, opts);
-  // What the user picked keeps its title; the rest follows the ranking.
-  const all = mergeBooks([book, own]).book;
-  return { ...all, title: own.title ?? all.title };
+  const which = shown ?? detailed.map(codeOf).find((c) => c);
+  let book = mergeBooks(detailed.filter((b) => !codeOf(b) || codeOf(b) === which)).book;
+  const { book: more } = book.isbn ? await lookupIsbn(book.isbn, opts) : which ? await lookupBarcode(which, opts, false) : { book };
+  if ((more.kind ?? "book") === (book.kind ?? "book")) {
+    // What the user picked keeps its title; the rest follows the ranking.
+    book = { ...mergeBooks([more, book]).book, title: book.title ?? more.title };
+  }
+  return code ? withCode(book, code) : book;
 }

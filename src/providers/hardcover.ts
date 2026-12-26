@@ -41,6 +41,7 @@ async function query<T>(key: string, text: string, variables: Record<string, unk
 export const hardcover: Provider = {
   id: "hardcover",
   name: "Hardcover",
+  kinds: ["book"],
   about: "Community catalogue, strong for English.",
   key: { required: true, help: "Free account. Copy the token from Settings → Hardcover API.", url: "https://hardcover.app/account/api" },
 

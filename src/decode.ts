@@ -29,18 +29,31 @@ export function grab(ctx: CanvasRenderingContext2D, source: CanvasImageSource, w
 
 /** Photos are tried at several sizes: blur and screen patterns disappear at some of them. */
 export async function decodePhoto(file: Blob, onlyBarcodes: boolean): Promise<string[]> {
+  return withImage(file, async (img, ctx) => {
+    for (const max of [1600, 1000, 2600, 640]) {
+      const codes = await decode(grab(ctx, img, img.naturalWidth, img.naturalHeight, max), onlyBarcodes);
+      if (codes.length) return codes;
+    }
+    return [];
+  });
+}
+
+/** Makes a picture small enough to sync, with neither side longer than `max`. */
+export const shrink = (file: Blob, max: number): Promise<Blob> =>
+  withImage(file, async (img, ctx) => {
+    grab(ctx, img, img.naturalWidth, img.naturalHeight, max);
+    return new Promise<Blob>((done, fail) => ctx.canvas.toBlob((b) => (b ? done(b) : fail(new Error("No picture"))), "image/jpeg", 0.88));
+  });
+
+async function withImage<T>(file: Blob, work: (img: HTMLImageElement, ctx: CanvasRenderingContext2D) => Promise<T>): Promise<T> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
     const ctx = createEl("canvas").getContext("2d", { willReadFrequently: true });
-    if (!ctx) return [];
-    for (const max of [1600, 1000, 2600, 640]) {
-      const codes = await decode(grab(ctx, img, img.naturalWidth, img.naturalHeight, max), onlyBarcodes);
-      if (codes.length) return codes;
-    }
-    return [];
+    if (!ctx) throw new Error("No canvas");
+    return await work(img, ctx);
   } finally {
     URL.revokeObjectURL(url);
   }

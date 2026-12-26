@@ -180,7 +180,7 @@ export function toParts(msg: { t: string }, key: string): ({ t: string } | Part)
   const text = JSON.stringify(msg);
   if (text.length <= PART) return [msg];
   const n = Math.ceil(text.length / PART);
-  if (n > MAX_PARTS) throw new Error("This book's note is too long to sync");
+  if (n > MAX_PARTS) throw new Error("This note is too long to sync");
   return Array.from({ length: n }, (_, i) => ({ t: "part", k: key, i, n, d: text.slice(i * PART, (i + 1) * PART) }));
 }
 
@@ -214,7 +214,7 @@ export class Joiner {
 export function parseRecord(x: unknown): BookRecord | null {
   if (!x || typeof x !== "object") return null;
   const { id, name, props, body, mtime } = x as Partial<BookRecord>;
-  if (typeof id !== "string" || !id || id.length > 300) return null;
+  if (typeof id !== "string" || !id || id === "__proto__" || id.length > 300) return null;
   if (typeof name !== "string" || typeof body !== "string" || typeof mtime !== "number" || !Number.isFinite(mtime)) return null;
   if (!props || typeof props !== "object" || Array.isArray(props) || !shallow(props)) return null;
   const clean: Props = {};
@@ -237,6 +237,6 @@ export function safeName(s: string): string {
     name += c;
   }
   name = name.replace(/[.\s]+$/, "");
-  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) name += " (book)"; // reserved by Windows
-  return name || "Untitled book";
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) name += " (title)"; // reserved by Windows
+  return name || "Untitled";
 }

@@ -1,105 +1,201 @@
-import { App, arrayBufferToBase64, base64ToArrayBuffer, Notice, TFile } from "obsidian";
-import { toIsbn13 } from "./book";
+import { App, arrayBufferToBase64, base64ToArrayBuffer, Events, Notice, TFile } from "obsidian";
+import { toCode } from "./book";
+import { labelText, laterOf, Labels, NO_LABELS, readLabels } from "./labels";
 import { AddResult, AddState, bookId, coverName, imageType } from "./library";
 import type RafPlugin from "./main";
 import { baseOf, Bases, baseTag, BookRecord, has, hash, Index, Joiner, merge, parseRecord, plan, same, Side, stampOf, Stamp, Tombstones, toParts } from "./sync-core";
+
+interface LinkPeer {
+  id: string;
+  name: string;
+}
 
 /** The part of LAN Link's API that is used here. See github.com/kl012007/obsidian-lan-link */
 interface LanLinkApi {
   version: number;
   open(): void;
   channel(id: string): {
-    send(data: unknown): void;
-    onMessage(cb: (data: unknown) => void): () => void;
+    /** `to`, `from` and `onPeers` came with LAN Link 0.4. Before that there was only one other device. */
+    send(data: unknown, to?: string): void;
+    onMessage(cb: (data: unknown, from?: LinkPeer) => void): () => void;
     onStatus(cb: (connected: boolean, peerName: string | null) => void): () => void;
+    onPeers?(cb: (peers: LinkPeer[]) => void): () => void;
   };
 }
 
 type Message = { t: string; [key: string]: unknown };
 export type ScanResult = AddResult & { message?: string };
 
+/** Something that was scanned, by another device or this one. */
+export interface Scan {
+  /** The scanner's Raf id. */
+  by: string;
+  code: string;
+  at: number;
+  state: "busy" | AddState;
+  labels: Labels["list"];
+  title?: string;
+  path?: string;
+}
+
 const VERSION = 1;
 const BATCH = 10;
 const MAX_COVER = 3_000_000;
+const MAX_SCANS = 1000;
 const STATES: AddState[] = ["added", "exists", "missing", "failed"];
 
-/** Keeps the books the same on two devices, and lets one be the other's barcode scanner. */
-export class Sync {
-  peerName: string | null = null;
+/** One connected device. */
+export class Peer {
+  /** Its Raf id. Null until it has said hello, so also when Raf isn't running there. */
+  id: string | null = null;
+  readonly joiner = new Joiner();
+  queue: Promise<void> = Promise.resolve();
+  wanted: string[] = [];
+  waiting = new Set<string>();
+  stalled = 0;
+  received = 0;
+  quiet = true;
+  /** The books it had when it last listed them. */
+  shown = new Set<string>();
+  /** How often each book was sent back in this round, so two devices can never argue forever. */
+  readonly echoes = new Map<string, number>();
+
+  constructor(readonly link: string, public name: string) {}
+}
+
+/**
+ * Keeps the library the same on every connected device, and lets some be barcode scanners for another.
+ * Triggers "change" when a device, a scan or a label changed.
+ */
+export class Sync extends Events {
+  /** By LAN Link's id. */
+  private peers = new Map<string, Peer>();
+  /** Newest first. Filled on the device that scans are sent to. */
+  scans: Scan[] = [];
+  /** Names of devices that sent scans, also after they left. */
+  readonly names = new Map<string, string>();
+  readonly me: string;
   private api: LanLinkApi | null = null;
   private channel: ReturnType<LanLinkApi["channel"]> | null = null;
   private cleanup: (() => void)[] = [];
-  private joiner = new Joiner();
   private counter = 0;
-  private me: string;
-  private peerId: string | null = null;
   /** What each book looked like when this device and another last agreed on it, per device. */
   private bases: Record<string, Bases>;
   private dead: Tombstones;
-  private queue: Promise<void> = Promise.resolve();
-  private wanted: string[] = [];
-  private waiting = new Set<string>();
-  private stalled = 0;
-  private received = 0;
-  private quiet = true;
   private timers = new Map<string, number>();
-  /** How often each book was sent back in this round, so two devices can never argue forever. */
-  private echoes = new Map<string, number>();
   /** The last version seen of each book here. */
   private known = new Map<string, Stamp>();
+  /** Being moved to the trash right now because another device did. */
   private mirrored = new Set<string>();
-  private scans = new Map<string, (r: ScanResult) => void>();
+  /** Each note's id when it was last readable. */
+  private ids = new Map<TFile, string>();
+  /** Deletions that are over with here, followed or undone, and when they were made. None is followed twice. */
+  private past: Record<string, number>;
+  /** Ids that shouldn't come back: ones that changed, with the new id, and ones moved out of the library. */
+  private left: Record<string, string>;
+  /** What each scanner writes on its scans, by Raf id, this device included. */
+  private labels: Record<string, Labels>;
+  /** Scans without an answer yet. They are sent again after a lost connection. */
+  private asked = new Map<string, { to: string; msg: Message; done: (r: ScanResult) => void }>();
+  /** Answers to the last scans, in case one is asked for twice. */
+  private answers = new Map<string, Promise<Message>>();
 
   constructor(private app: App, private plugin: RafPlugin) {
+    super();
     // Kept outside the plugin's settings, because those get copied between devices along with a vault.
     this.me = (app.loadLocalStorage("raf-device") as string | null) ?? crypto.randomUUID();
     app.saveLocalStorage("raf-device", this.me);
     this.bases = (app.loadLocalStorage("raf-sync-base") as Record<string, Bases> | null) ?? {};
     this.dead = (app.loadLocalStorage("raf-deleted") as Tombstones | null) ?? {};
+    this.past = (app.loadLocalStorage("raf-past") as Record<string, number> | null) ?? {};
+    this.left = (app.loadLocalStorage("raf-left") as Record<string, string> | null) ?? {};
+    this.labels = {};
+    for (const [id, x] of Object.entries((app.loadLocalStorage("raf-labels") as object | null) ?? {})) {
+      const labels = readLabels(x);
+      if (labels) this.labels[id] = labels;
+    }
   }
 
   get installed(): boolean {
     return !!this.api;
   }
-  /** The other device runs Raf too. */
-  get ready(): boolean {
-    return !!this.peerName && !!this.peerId;
+  /** Connected devices that run Raf too. */
+  get ready(): Peer[] {
+    return [...this.peers.values()].filter((p) => p.id);
   }
-  get remoteScan(): boolean {
-    return this.app.loadLocalStorage("raf-remote-scan") === true;
+  /** Connected devices where Raf hasn't answered. */
+  get silent(): Peer[] {
+    return [...this.peers.values()].filter((p) => !p.id);
   }
-  set remoteScan(on: boolean) {
-    this.app.saveLocalStorage("raf-remote-scan", on || null);
+
+  /** The device that scans are sent to, if one is chosen and connected. */
+  get target(): Peer | null {
+    const id = this.app.loadLocalStorage("raf-scan-to") as string | null;
+    return this.ready.find((p) => p.id === id) ?? null;
   }
-  get sendsScans(): boolean {
-    return this.ready && this.remoteScan;
+  sendScansTo(peer: Peer | null): void {
+    this.app.saveLocalStorage("raf-scan-to", peer?.id ?? null);
+    if (peer) this.sendLabels(peer, this.me);
+    this.trigger("change");
   }
 
   attach(): void {
     this.detach();
+    void this.remember(); // also without LAN Link, so that later deletions are known
     const plugins = (this.app as unknown as { plugins: { plugins: Record<string, { api?: LanLinkApi } | undefined> } }).plugins.plugins;
     const api = plugins["lan-link"]?.api;
     if (api?.version !== 1) return;
     this.api = api;
-    void this.remember();
-    this.channel = api.channel(this.plugin.manifest.id);
+    const channel = (this.channel = api.channel(this.plugin.manifest.id));
     this.cleanup = [
-      this.channel.onMessage((data) => this.receive(data)),
-      this.channel.onStatus((connected, name) => {
-        this.reset();
-        this.peerName = connected ? (name ?? "the other device") : null;
-        // Sent by whoever is ready last too, so it doesn't matter which device starts first.
-        if (connected) this.send({ t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync });
+      channel.onMessage((data, from) => {
+        const peer = this.peers.get(from?.id ?? "");
+        if (peer) this.receive(peer, data);
       }),
+      channel.onPeers
+        ? channel.onPeers((peers) => this.connected(peers))
+        : channel.onStatus((connected, name) => this.connected(connected ? [{ id: "", name: name ?? "the other device" }] : [], true)),
     ];
+  }
+
+  /** `fresh` when a device may have come back under the same id without this having seen it leave. */
+  private connected(now: LinkPeer[], fresh = false): void {
+    for (const [link, peer] of this.peers) if (fresh || !now.some((p) => p.id === link)) this.drop(peer);
+    for (const { id, name } of now) {
+      const known = this.peers.get(id);
+      if (known) known.name = name;
+      else {
+        const peer = new Peer(id, name);
+        this.peers.set(id, peer);
+        this.greet(peer, false);
+      }
+      const raf = this.peers.get(id)?.id;
+      if (raf) this.names.set(raf, name);
+    }
+    this.trigger("change");
+  }
+
+  private drop(peer: Peer): void {
+    if (this.timers.has("store")) this.flush();
+    window.clearTimeout(peer.stalled);
+    peer.waiting.clear();
+    peer.joiner.clear();
+    peer.id = null;
+    this.peers.delete(peer.link);
   }
 
   detach(): void {
     this.cleanup.forEach((stop) => stop());
     this.cleanup = [];
     this.api = this.channel = null;
-    this.peerName = null;
-    this.reset();
+    for (const peer of [...this.peers.values()]) this.drop(peer);
+    this.timers.forEach((t) => window.clearTimeout(t));
+    this.timers.clear();
+  }
+
+  /** `re` marks an answer. Everything else gets one, so it doesn't matter which device starts first or restarts. */
+  private greet(peer: Peer, re: boolean): void {
+    this.send(peer, { t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync, re });
   }
 
   open(): void {
@@ -107,22 +203,9 @@ export class Sync {
     else new Notice("Install and turn on LAN Link first, on both devices.");
   }
 
-  private reset(): void {
-    this.peerId = null;
-    this.joiner.clear();
-    this.wanted = [];
-    this.waiting.clear();
-    this.echoes.clear();
-    window.clearTimeout(this.stalled);
-    this.timers.forEach((t) => window.clearTimeout(t));
-    this.timers.clear();
-    this.scans.forEach((done) => done({ state: "failed", message: "The connection was lost" }));
-    this.scans.clear();
-  }
-
-  private send(msg: Message): boolean {
+  private send(peer: Peer, msg: Message): boolean {
     try {
-      for (const part of toParts(msg, `${this.me}-${this.counter++}`)) this.channel?.send(part);
+      for (const part of toParts(msg, `${this.me}-${this.counter++}`)) this.channel?.send(part, peer.link || undefined);
       return !!this.channel;
     } catch (e) {
       console.error("Raf: could not send", msg.t, e);
@@ -133,48 +216,56 @@ export class Sync {
   // Starting a sync
 
   syncNow(): void {
-    if (!this.ready) {
-      if (this.peerName) new Notice(`Raf isn't running on ${this.peerName}.`);
+    if (!this.ready.length) {
+      const [other] = this.silent;
+      if (other) new Notice(`Raf isn't running on ${other.name}.`);
       else this.open();
       return;
     }
-    this.quiet = false;
-    void this.sendIndex(true);
+    for (const peer of this.ready) {
+      peer.quiet = false;
+      void this.sendIndex(peer, true);
+    }
   }
 
   /** Reads every book, also so that a later deletion knows what was deleted. */
   private async remember(): Promise<Index> {
     const books = await this.plugin.library.stamps();
     this.known = new Map(Object.entries(books));
+    for (const [id, file] of this.plugin.library.books()) this.ids.set(file, id);
     return books;
   }
 
-  private async side(): Promise<Side> {
+  private async side(peer: Peer): Promise<Side> {
     const books = await this.remember();
     for (const id of Object.keys(this.dead)) if (has(books, id)) this.revive(id);
-    return { books, dead: this.dead, tags: Object.fromEntries(Object.entries(this.base).map(([id, b]) => [id, baseTag(b)])) };
+    return { books, dead: this.dead, tags: Object.fromEntries(Object.entries(this.baseOf(peer)).map(([id, b]) => [id, baseTag(b)])) };
   }
 
-  private async sendIndex(reply: boolean): Promise<void> {
-    this.echoes.clear();
-    this.send({ t: "index", ...(await this.side()), reply });
+  private async sendIndex(peer: Peer, reply: boolean): Promise<void> {
+    peer.echoes.clear();
+    const { books, dead, tags } = await this.side(peer);
+    const back = Object.fromEntries(Object.entries(this.past).filter(([id]) => has(books, id)));
+    if (peer.id) this.send(peer, { t: "index", books, dead, tags, back, reply });
   }
 
-  private get base(): Bases {
-    return (this.bases[this.peerId ?? ""] ??= {});
+  private baseOf(peer: Peer): Bases {
+    return peer.id ? (this.bases[peer.id] ??= {}) : {};
   }
 
-  private baseFor(id: string) {
-    return has(this.base, id) ? this.base[id] : undefined;
+  private baseFor(peer: Peer, id: string) {
+    const bases = this.baseOf(peer);
+    return has(bases, id) ? bases[id] : undefined;
   }
 
-  private agree(r: BookRecord): void {
-    this.base[r.id] = baseOf(r);
+  private agree(peer: Peer, r: BookRecord): void {
+    this.baseOf(peer)[r.id] = baseOf(r);
     this.store();
   }
 
-  private sendBook(r: BookRecord): boolean {
-    return this.send({ t: "book", r, b: baseTag(this.baseFor(r.id)) });
+  private sendBook(peer: Peer, r: BookRecord): boolean {
+    const was = Object.keys(this.left).filter((old) => this.left[old] === r.id);
+    return this.send(peer, { t: "book", r, b: baseTag(this.baseFor(peer, r.id)), ...(was.length ? { was } : {}) });
   }
 
   private store(): void {
@@ -183,59 +274,72 @@ export class Sync {
   }
 
   flush(): void {
-    delete this.bases[""];
+    window.clearTimeout(this.timers.get("store"));
+    this.timers.delete("store");
     this.app.saveLocalStorage("raf-sync-base", this.bases);
     this.app.saveLocalStorage("raf-deleted", this.dead);
+    this.app.saveLocalStorage("raf-past", this.past);
+    this.app.saveLocalStorage("raf-left", this.left);
+    this.app.saveLocalStorage("raf-labels", this.labels);
   }
 
   // Receiving. Everything here comes from another device, so it is checked first.
 
-  private receive(data: unknown): void {
+  private receive(peer: Peer, data: unknown): void {
     let m = data as Message | null;
-    if (m?.t === "part") m = this.joiner.add(m) as Message | null;
+    if (m?.t === "part") m = peer.joiner.add(m) as Message | null;
     if (!m || typeof m !== "object") return;
     const msg = m;
-    if (msg.t === "hello") return this.hello(msg);
-    if (!this.peerId) return;
+    if (msg.t === "hello") return this.hello(peer, msg);
+    if (!peer.id) return;
     // One at a time, so two messages about the same book can't overlap.
-    this.queue = this.queue.then(() => this.handle(msg)).catch((e) => console.error("Raf: sync failed on", msg.t, e));
+    peer.queue = peer.queue.then(() => this.handle(peer, msg)).catch((e) => console.error("Raf: sync failed on", msg.t, e));
   }
 
-  private hello(m: Message): void {
-    if (m.v !== VERSION || typeof m.from !== "string") {
-      new Notice("Update Raf on both devices to sync your books.");
+  private hello(peer: Peer, m: Message): void {
+    if (m.v !== VERSION || typeof m.from !== "string" || !/^[\da-f-]{36}$/i.test(m.from)) {
+      new Notice(`Update Raf on this device and ${peer.name} to sync your library.`);
       return;
     }
-    const first = this.peerId !== m.from;
-    this.peerId = m.from;
-    if (first) this.send({ t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync });
+    // A greeting that isn't an answer means it just started, even if it was known before.
+    const first = peer.id !== m.from || m.re !== true;
+    peer.id = m.from;
+    this.names.set(m.from, peer.name);
     // LAN Link's demo device echoes everything, so it answers with this device's own id.
-    if (first && this.plugin.settings.autoSync && m.from !== this.me) void this.sendIndex(m.auto !== true);
+    const real = m.from !== this.me;
+    if (m.re !== true && real) this.greet(peer, true);
+    if (first && real) {
+      if (this.plugin.settings.autoSync) void this.sendIndex(peer, m.auto !== true);
+      this.sendLabels(peer, this.me);
+      this.sendLabels(peer, m.from);
+      for (const { to, msg } of this.asked.values()) if (to === m.from) this.send(peer, msg);
+    }
+    this.trigger("change");
   }
 
-  private async handle(m: Message): Promise<void> {
+  private async handle(peer: Peer, m: Message): Promise<void> {
     switch (m.t) {
       case "index":
-        return this.compare(m);
+        return this.compare(peer, m);
       case "want":
         for (const id of strings(m.ids).slice(0, BATCH)) {
           const r = await this.plugin.library.record(id);
-          if (!r || !this.sendBook(r)) this.send({ t: "none", id });
+          if (!r || !this.sendBook(peer, r)) this.send(peer, { t: "none", id });
         }
         return;
       case "none":
-        return this.arrived(String(m.id));
+        return this.arrived(peer, String(m.id));
       case "book":
-        return this.takeBook(m);
+        return this.takeBook(peer, m);
       case "have": {
         const r = typeof m.id === "string" ? await this.plugin.library.record(m.id) : null;
         const stamp = toStamp(m.s);
-        if (r && stamp && same(stampOf(r), stamp)) this.agree(r);
+        if (r && stamp && same(stampOf(r), stamp)) this.agree(peer, r);
         return;
       }
       case "cover?": {
         const data = coverName(m.name) ? await this.plugin.library.readCover(m.name as string) : null;
-        if (data && data.byteLength <= MAX_COVER) this.send({ t: "cover", name: m.name, d: arrayBufferToBase64(data) });
+        if (data && data.byteLength <= MAX_COVER) this.send(peer, { t: "cover", name: m.name, d: arrayBufferToBase64(data) });
         return;
       }
       case "cover": {
@@ -246,113 +350,151 @@ export class Sync {
         return;
       }
       case "scan":
-        return void this.remoteAdd(m);
+        return void this.remoteAdd(peer, m);
       case "scanned":
-        return this.scanAnswer(m);
+        return this.scanAnswer(peer, m);
+      case "labels": {
+        const labels = readLabels(m.labels);
+        // Its own, or this device's as changed over there.
+        if (labels && (m.of === peer.id || m.of === this.me)) this.takeLabels(peer, m.of as string, labels);
+        return;
+      }
       case "open-scanner":
-        new Notice(`Scan a book for ${this.peerName}`);
-        this.remoteScan = true;
+        new Notice(`Scan something for ${peer.name}`);
+        this.sendScansTo(peer);
         return this.plugin.openScanner();
     }
   }
 
-  private async compare(m: Message): Promise<void> {
+  private async compare(peer: Peer, m: Message): Promise<void> {
     const theirs: Side = { books: {}, dead: {}, tags: {} };
     for (const [id, x] of Object.entries((m.books ?? {}) as object)) {
       const s = toStamp(x);
       if (s) theirs.books[id] = s;
     }
+    peer.shown = new Set(Object.keys(theirs.books));
     for (const [id, x] of Object.entries((m.dead ?? {}) as object)) {
-      const s = toStamp((x as { s?: unknown } | null)?.s);
-      if (s) theirs.dead[id] = { at: 0, s };
+      const { s, at } = (x ?? {}) as { s?: unknown; at?: unknown };
+      const stamp = toStamp(s);
+      // Followed before, so it is here again because the user wanted it back.
+      if (stamp && typeof at === "number" && this.past[id] !== at) theirs.dead[id] = { at, s: stamp };
     }
+    for (const [id, at] of Object.entries((m.back ?? {}) as object)) if (has(this.dead, id) && this.dead[id].at === at) this.revive(id);
     for (const [id, x] of Object.entries((m.tags ?? {}) as object)) if (typeof x === "string") theirs.tags[id] = x;
+    // Deleted on both: the later deletion counts, so that bringing it back undoes both.
+    for (const [id, theirDead] of Object.entries(theirs.dead)) if (has(this.dead, id) && this.dead[id].at < theirDead.at) this.dead[id] = theirDead;
 
     const { library, settings } = this.plugin;
-    const p = plan(await this.side(), theirs, this.base, settings.syncDeletions);
+    const p = plan(await this.side(peer), theirs, this.baseOf(peer), settings.syncDeletions);
+    const hidden = new Set([...this.ids].filter(([file]) => library.unreadable(file)).map(([, id]) => id));
+    p.want = p.want.filter((id) => !hidden.has(id) && !(has(this.left, id) && !this.left[id]));
     for (const id of p.equal) {
-      if (same(this.baseFor(id)?.s, theirs.books[id])) continue;
+      if (same(this.baseFor(peer, id)?.s, theirs.books[id])) continue;
       const r = await library.record(id);
-      if (r && same(stampOf(r), theirs.books[id])) this.agree(r);
+      if (r && same(stampOf(r), theirs.books[id])) this.agree(peer, r);
     }
     for (const id of p.remove) {
-      // The other device's deletion, so it isn't remembered as this one's.
       this.mirrored.add(id);
-      delete this.base[id];
+      // Kept as it was made there, so that it reaches a third device as the same deletion.
+      this.past[id] = theirs.dead[id].at;
+      this.dead[id] = theirs.dead[id];
+      for (const base of Object.values(this.bases)) delete base[id];
+      this.store();
       await library.trash(id);
+      // Obsidian may not say what was deleted, and then the next deletion must still count.
+      window.setTimeout(() => this.mirrored.delete(id), 10_000);
     }
-    if (p.remove.length) new Notice(`Moved ${p.remove.length} book${p.remove.length > 1 ? "s" : ""} to the trash, as on ${this.peerName}`);
-    if (m.reply === true) await this.sendIndex(false);
-    this.received = 0;
-    this.wanted = p.want;
-    this.waiting.clear();
-    if (p.want.length) this.askMore();
-    else this.finish();
+    if (p.remove.length) new Notice(`Moved ${p.remove.length} note${p.remove.length > 1 ? "s" : ""} to the trash, as on ${peer.name}`);
+    if (p.remove.length) this.spread(peer);
+    if (m.reply === true) await this.sendIndex(peer, false);
+    peer.received = 0;
+    peer.wanted = p.want;
+    peer.waiting.clear();
+    if (p.want.length) this.askMore(peer);
+    else this.finish(peer);
   }
 
   /** Asks for a few books at a time, so a big library doesn't flood the connection. */
-  private askMore(): void {
-    window.clearTimeout(this.stalled);
-    const next = this.wanted.splice(0, BATCH);
-    if (!next.length) return this.finish();
-    this.waiting = new Set(next);
-    this.send({ t: "want", ids: next });
-    this.nudge();
+  private askMore(peer: Peer): void {
+    window.clearTimeout(peer.stalled);
+    const next = peer.wanted.splice(0, BATCH);
+    if (!next.length) return this.finish(peer);
+    peer.waiting = new Set(next);
+    this.send(peer, { t: "want", ids: next });
+    this.nudge(peer);
   }
 
   /** Messages can get lost, so a batch that stops arriving is skipped. */
-  private nudge(): void {
-    window.clearTimeout(this.stalled);
-    this.stalled = window.setTimeout(() => this.waiting.size && this.askMore(), 15_000);
+  private nudge(peer: Peer): void {
+    window.clearTimeout(peer.stalled);
+    peer.stalled = window.setTimeout(() => peer.waiting.size && this.askMore(peer), 15_000);
   }
 
-  private arrived(id: string): void {
-    if (!this.waiting.delete(id)) return;
-    if (this.waiting.size) this.nudge();
-    else this.askMore();
+  private arrived(peer: Peer, id: string): void {
+    if (!peer.waiting.delete(id)) return;
+    if (peer.waiting.size) this.nudge(peer);
+    else this.askMore(peer);
   }
 
-  private finish(): void {
-    if (this.received || !this.quiet) {
-      const n = this.received;
-      new Notice(n ? `Synced ${n} book${n > 1 ? "s" : ""} from ${this.peerName}` : "Your books are up to date");
-    }
-    this.received = 0;
-    this.quiet = true;
+  private finish(peer: Peer): void {
+    const n = peer.received;
+    if (n || !peer.quiet) new Notice(n ? `Synced ${n} note${n > 1 ? "s" : ""} from ${peer.name}` : `Up to date with ${peer.name}`);
+    peer.received = 0;
+    peer.quiet = true;
   }
 
-  private async takeBook(m: Message): Promise<void> {
+  private async takeBook(peer: Peer, m: Message): Promise<void> {
     const theirs = parseRecord(m.r);
-    if (!theirs || bookId(theirs.props) !== theirs.id) return this.arrived(String((m.r as { id?: unknown } | null)?.id));
+    if (!theirs || bookId(theirs.props) !== theirs.id) return this.arrived(peer, String((m.r as { id?: unknown } | null)?.id));
     const { id } = theirs;
     const { library } = this.plugin;
-    const mine = await library.record(id);
-    const base = this.baseFor(id);
-    const merged = mine ? merge(mine, theirs, m.b === baseTag(base) ? base : undefined) : theirs;
+    const olds = strings(m.was).slice(0, 50);
+    const now = has(this.left, id) ? this.left[id] : "";
+    if (now && (olds.includes(now) || !library.books().has(now) || (toCode(id) && (!this.baseFor(peer, now) || peer.shown.has(now))))) {
+      // It got its old id back there, or this is another book that really has that code.
+      delete this.left[id];
+    }
+    if (has(this.left, id)) {
+      // The other device doesn't know yet that this one goes by another id now.
+      const mine = now ? await library.record(now) : null;
+      if (mine) this.sendBook(peer, mine);
+      return this.arrived(peer, id);
+    }
+    if ([...this.ids].some(([file, known]) => known === id && library.unreadable(file))) return this.arrived(peer, id);
+    // A code can belong to another book here, so it only counts if the two devices shared that one.
+    const was = library.books().has(id) ? undefined : olds.find((old) => library.books().has(old) && (!toCode(old) || this.baseFor(peer, old)));
+    const base = this.baseFor(peer, id) ?? (was ? this.baseFor(peer, was) : undefined);
+    const { saved: merged, changed, missing } = await library.save(theirs, (mine) => merge(mine, theirs, m.b === baseTag(base) ? base : undefined), was);
     const stamp = stampOf(merged);
-    if (!mine || !same(stamp, stampOf(mine))) {
-      const cover = await library.save(merged);
-      delete this.dead[id];
-      this.received++;
-      if (cover) this.send({ t: "cover?", name: cover });
+    this.known.set(id, stamp);
+    if (was) this.changedId(was, id);
+    if (changed) {
+      if (has(this.dead, id)) this.revive(id);
+      peer.received++;
+      if (missing) this.send(peer, { t: "cover?", name: missing });
     }
     if (same(stamp, stampOf(theirs))) {
-      this.agree(merged);
-      this.send({ t: "have", id, s: stamp });
+      this.agree(peer, merged);
+      this.send(peer, { t: "have", id, s: stamp });
     } else {
-      const n = this.echoes.get(id) ?? 0;
-      this.echoes.set(id, n + 1);
-      if (n < 3) this.sendBook(merged);
+      const n = peer.echoes.get(id) ?? 0;
+      peer.echoes.set(id, n + 1);
+      if (n < 3) this.sendBook(peer, merged);
     }
-    this.arrived(id);
+    this.arrived(peer, id);
   }
 
   // Changes made on this device
 
   bookChanged(file: TFile): void {
-    const added = bookId(this.plugin.library.props(file));
-    if (added && has(this.dead, added)) this.revive(added);
-    if (!this.installed) return;
+    const now = bookId(this.plugin.library.props(file));
+    const before = this.ids.get(file);
+    if (now) {
+      this.ids.set(file, now);
+      if (has(this.dead, now)) this.revive(now);
+      delete this.left[now];
+      if (before && before !== now && !this.plugin.library.books().has(before)) this.changedId(before, now);
+    }
     window.clearTimeout(this.timers.get(file.path));
     const push = async () => {
       this.timers.delete(file.path);
@@ -360,16 +502,54 @@ export class Sync {
       const r = id ? await this.plugin.library.record(id) : null;
       if (!r) return;
       this.known.set(r.id, stampOf(r));
-      if (!this.ready || this.peerId === this.me || !this.plugin.settings.autoSync) return;
-      if (same(stampOf(r), this.baseFor(r.id)?.s)) return;
-      this.echoes.delete(r.id);
-      this.sendBook(r);
+      if (!this.plugin.settings.autoSync) return;
+      for (const peer of this.others()) {
+        if (same(stampOf(r), this.baseFor(peer, r.id)?.s)) continue;
+        peer.echoes.delete(r.id);
+        this.sendBook(peer, r);
+      }
     };
     this.timers.set(file.path, window.setTimeout(() => void push(), 2500));
   }
 
+  /** Connected devices to sync with. LAN Link's demo device is this one's own echo. */
+  private others(): Peer[] {
+    return this.ready.filter((p) => p.id !== this.me);
+  }
+
+  /** Tells the other devices about deletions, shortly after the last one. */
+  private spread(except?: Peer): void {
+    if (!this.plugin.settings.autoSync) return;
+    window.clearTimeout(this.timers.get("deleted"));
+    this.timers.set("deleted", window.setTimeout(() => {
+      for (const peer of this.others()) if (peer !== except) void this.sendIndex(peer, false);
+    }, 2500));
+  }
+
+  /** For example because a book got its ISBN later. What was agreed about it still counts. */
+  private changedId(from: string, to: string): void {
+    this.left[from] = to;
+    for (const [old, id] of Object.entries(this.left)) if (id === from) this.left[old] = to;
+    delete this.left[to];
+    for (const base of Object.values(this.bases)) {
+      if (has(base, from) && !has(base, to)) base[to] = base[from];
+      delete base[from];
+    }
+    this.store();
+  }
+
+  /** Moved out of the library: it stays on the other device, and isn't brought back here. */
+  bookLeft(file: TFile): void {
+    const id = this.ids.get(file);
+    this.ids.delete(file);
+    if (!id || this.plugin.library.books().has(id)) return;
+    this.left[id] = "";
+    this.store();
+  }
+
   /** A deleted book that is back counts as new, or the other device wouldn't hear of it. */
   private revive(id: string): void {
+    if (has(this.dead, id)) this.past[id] = this.dead[id].at;
     delete this.dead[id];
     for (const base of Object.values(this.bases)) delete base[id];
     this.store();
@@ -377,51 +557,143 @@ export class Sync {
 
   bookDeleted(id: string): void {
     if (this.mirrored.delete(id)) return;
-    this.dead[id] = { at: Date.now(), s: this.known.get(id) };
+    const at = Date.now();
+    this.dead[id] = { at, s: this.known.get(id) };
+    // Other devices may still know it by an older id.
+    for (const [old, now] of Object.entries(this.left)) {
+      if (now !== id) continue;
+      const s = Object.values(this.bases).find((b) => has(b, id))?.[id].s;
+      if (s) this.dead[old] = { at, s };
+      delete this.left[old];
+    }
     this.store();
+    this.spread();
   }
 
-  // Using one device as the other's scanner
+  // Labels: what a scanner writes on everything it scans. Changed on either side.
 
-  askForScanner(): void {
-    if (!this.ready) this.syncNow();
-    else if (this.send({ t: "open-scanner" })) new Notice(`Look at ${this.peerName} to scan`);
+  labelsOf(id: string): Labels {
+    return has(this.labels, id) ? this.labels[id] : NO_LABELS;
   }
 
-  scan(isbn: string): Promise<ScanResult> {
+  setLabels(id: string, list: Labels["list"]): void {
+    this.labels[id] = { n: Math.max(Date.now(), this.labelsOf(id).n + 1), list };
+    this.store();
+    // Whoever has to know: the scanner itself, or the device this one scans for.
+    for (const peer of this.others()) if (id === peer.id || id === this.me) this.sendLabels(peer, id);
+    this.trigger("change");
+  }
+
+  private sendLabels(peer: Peer, of: string): void {
+    const labels = this.labelsOf(of);
+    if (labels.n) this.send(peer, { t: "labels", of, labels });
+  }
+
+  private takeLabels(peer: Peer, of: string, theirs: Labels): void {
+    const mine = this.labelsOf(of);
+    if (theirs.n > Date.now() + 86_400_000) return; // a clock that far off would lock everyone else out
+    const kept = laterOf(mine, theirs);
+    if (kept === mine) {
+      if (JSON.stringify(mine) !== JSON.stringify(theirs)) this.sendLabels(peer, of);
+      return;
+    }
+    this.labels[of] = kept;
+    this.store();
+    this.trigger("change");
+  }
+
+  // Scanning for another device
+
+  /** Opens the scanner on the given devices, or on all of them. */
+  askForScanner(peers = this.others()): void {
+    if (!peers.length) return this.syncNow();
+    const sent = peers.filter((p) => this.send(p, { t: "open-scanner" }));
+    if (sent.length) new Notice(`Look at ${sent.map((p) => p.name).join(" and ")} to scan`);
+  }
+
+  /** Adds something that was scanned, here or on the chosen device. */
+  scan(code: string): Promise<ScanResult> {
+    const { target } = this;
+    const { list } = this.labelsOf(this.me);
+    if (!target?.id) return this.add(this.me, code, list);
+    const { id: to, name } = target;
     return new Promise((resolve) => {
-      const k = hash(`${this.me}${this.counter++}${isbn}`);
-      const timer = window.setTimeout(() => done({ state: "failed", message: `No answer from ${this.peerName}` }), 45_000);
+      const k = hash(`${this.me}${this.counter++}${code}${Date.now()}`);
+      const timer = window.setTimeout(() => done({ state: "failed", message: `No answer from ${name}` }), 120_000);
       const done = (r: ScanResult) => {
         window.clearTimeout(timer);
-        this.scans.delete(k);
+        this.asked.delete(k);
         resolve(r);
       };
-      this.scans.set(k, done);
-      if (!this.send({ t: "scan", isbn, k })) done({ state: "failed", message: "Not connected" });
+      const msg = { t: "scan", code, k, labels: { n: 0, list } };
+      this.asked.set(k, { to, msg, done });
+      this.send(target, msg); // sent again when it reconnects, if this one gets lost
     });
   }
 
-  private async remoteAdd(m: Message): Promise<void> {
-    const isbn = toIsbn13(m.isbn);
-    if (!isbn || typeof m.k !== "string") return;
-    const r = await this.plugin.library.addIsbn(isbn);
-    this.send({ t: "scanned", k: m.k, state: r.state, title: r.title ?? null });
-    const what = r.title ?? isbn;
-    if (r.state === "added") new Notice(`${this.peerName} added ${what}`);
+  /** Looks something up, saves it with its labels, and keeps track of how that went. */
+  async add(by: string, code: string, list: Labels["list"], scan?: Scan): Promise<AddResult> {
+    const entry: Scan = scan ?? { by, code, at: Date.now(), state: "busy", labels: list };
+    if (scan) scan.state = "busy";
+    else this.scans.unshift(entry);
+    this.scans.splice(MAX_SCANS);
+    this.trigger("change");
+    const r = await this.plugin.library.addCode(code, undefined, list);
+    Object.assign(entry, { state: r.state, title: r.title, path: r.file?.path });
+    this.trigger("change");
+    return r;
+  }
+
+  /** Takes care of a scan that no source knew, once it was added by hand or by name. */
+  solve(code: string, file: TFile): void {
+    for (const s of this.scans) {
+      if (s.code !== code || s.path) continue;
+      Object.assign(s, { state: "added", title: this.plugin.library.title(file), path: file.path });
+      void this.plugin.library.label(file, s.labels);
+    }
+    this.trigger("change");
+  }
+
+  private async remoteAdd(peer: Peer, m: Message): Promise<void> {
+    const code = toCode(m.code);
+    const by = peer.id;
+    if (!code || !by || typeof m.k !== "string") return;
+    const key = `${by}|${m.k}`;
+    let answer = this.answers.get(key);
+    if (!answer) {
+      answer = this.add(by, code, readLabels(m.labels)?.list ?? []).then((r) => {
+        this.announce(peer.name, code, r);
+        return { t: "scanned", k: m.k, state: r.state, title: r.title ?? null };
+      });
+      this.answers.set(key, answer);
+      if (this.answers.size > 200) this.answers.delete(this.answers.keys().next().value as string);
+    }
+    const msg = await answer;
+    // It may have reconnected in the meantime.
+    const now = this.ready.find((p) => p.id === by);
+    if (now) this.send(now, msg);
+  }
+
+  private announce(name: string, code: string, r: AddResult): void {
+    if (this.plugin.hubOpen) return; // shown there
+    const what = r.title ?? code;
+    if (r.state === "added") new Notice(`${name} added ${what}`);
     else if (r.state === "exists") new Notice(`${what} is already on your shelf`);
     else {
-      new Notice(`Scanned ${isbn}, but no source could name it.`);
-      this.plugin.openSearch("", isbn);
+      new Notice(`Scanned ${code}, but no source could name it.`);
+      if (this.others().length < 2) this.plugin.openSearch("", code);
     }
   }
 
-  private scanAnswer(m: Message): void {
+  private scanAnswer(peer: Peer, m: Message): void {
     const state = STATES.find((s) => s === m.state);
     if (!state || typeof m.k !== "string") return;
+    const asked = this.asked.get(m.k);
+    if (asked?.to !== peer.id) return;
     const title = typeof m.title === "string" ? m.title.slice(0, 300) : undefined;
-    const message = { added: `Added on ${this.peerName}`, exists: `Already on ${this.peerName}`, missing: "No source knows this book", failed: "Couldn't look it up" }[state];
-    this.scans.get(m.k)?.({ state, title, message });
+    const list = readLabels(asked.msg.labels)?.list ?? [];
+    const message = { added: `Added on ${peer.name}`, exists: `Already on ${peer.name}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
+    asked.done({ state, title, message: [message, state === "added" || state === "exists" ? labelText(list) : ""].filter(Boolean).join(" · ") });
   }
 }
 

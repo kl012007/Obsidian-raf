@@ -1,9 +1,7 @@
 import { getFrontMatterInfo, parseYaml, stringifyYaml } from "obsidian";
 import type { BookData } from "./book";
+import { KIND, KINDS } from "./kinds";
 import type { Props } from "./sync-core";
-
-export const STATUSES = ["to read", "reading", "finished", "dropped"] as const;
-export type Status = (typeof STATUSES)[number];
 
 /** Templates put in the Templates folder the first time. After that they belong to the user. */
 export const STARTER_TEMPLATES: Record<string, string> = {
@@ -22,6 +20,37 @@ finished:
 ## Review
 
 ## Quotes
+
+## Notes
+`,
+  Movie: `---
+status: to watch
+rating:
+finished:
+---
+\`\`\`raf
+\`\`\`
+
+{{description}}
+
+## Review
+
+## Favorite scenes
+
+## Notes
+`,
+  Album: `---
+status: to listen
+rating:
+---
+\`\`\`raf
+\`\`\`
+
+{{description}}
+
+## Tracks
+
+{{tracks}}
 
 ## Notes
 `,
@@ -61,8 +90,8 @@ finished:
 };
 
 export const PLACEHOLDERS = [
-  "title", "subtitle", "originalTitle", "authors", "translators", "publisher", "year", "pages",
-  "isbn", "language", "genres", "description", "cover", "url", "date",
+  "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label",
+  "year", "pages", "minutes", "tracks", "format", "discs", "edition", "isbn", "barcode", "language", "genres", "description", "cover", "url", "date",
 ] as const;
 type Placeholder = (typeof PLACEHOLDERS)[number];
 
@@ -83,33 +112,44 @@ export function splitNote(content: string): { props: Props; body: string } {
 
 export const joinNote = (props: Props, body: string): string => `---\n${stringifyYaml(props)}---\n${body.replace(/^\n+/, "")}`;
 
-/** The properties every book has, whatever its template says. `cover` is already a link or address. */
-export function bookProps(book: BookData, cover: string | undefined): Props {
+/** The properties every note has, whatever its template says. `cover` is already a link or address. */
+export function itemProps(b: BookData, cover: string | undefined): Props {
+  const kind = b.kind ?? "book";
   return {
-    type: "book",
-    title: book.title ?? "Untitled book",
-    subtitle: book.subtitle,
-    originalTitle: book.originalTitle,
-    authors: book.authors,
-    translators: book.translators,
-    publisher: book.publisher,
-    year: book.year,
-    pages: book.pages,
-    isbn: book.isbn,
-    language: book.language,
-    genres: book.genres,
+    type: kind,
+    title: b.title ?? `Untitled ${KIND[kind].one.toLowerCase()}`,
+    subtitle: b.subtitle,
+    originalTitle: b.originalTitle,
+    [KIND[kind].creator]: b.authors,
+    cast: b.cast,
+    translators: b.translators,
+    [KIND[kind].maker]: b.publisher,
+    year: b.year,
+    pages: b.pages,
+    minutes: b.minutes,
+    format: b.format,
+    discs: b.discs,
+    edition: b.edition,
+    big: b.big,
+    isbn: b.isbn,
+    barcode: b.barcode,
+    language: b.language,
+    genres: b.genres,
     cover,
-    url: book.url,
+    url: b.url,
     added: today(),
   };
 }
 
 /** Fills in a template. Its own properties are kept, and win over the book's when they have a value. */
 export function render(template: string, book: BookData, cover: string | undefined): string {
+  const kind = book.kind ?? "book";
   const values: Record<Placeholder, unknown> = {
-    title: book.title, subtitle: book.subtitle, originalTitle: book.originalTitle, authors: book.authors,
-    translators: book.translators, publisher: book.publisher, year: book.year, pages: book.pages, isbn: book.isbn,
-    language: book.language, genres: book.genres, description: book.description, cover, url: book.url, date: today(),
+    title: book.title, subtitle: book.subtitle, originalTitle: book.originalTitle, authors: book.authors, directors: book.authors, artists: book.authors,
+    translators: book.translators, cast: book.cast, publisher: book.publisher, studio: book.publisher, label: book.publisher, year: book.year,
+    pages: book.pages, minutes: book.minutes, tracks: book.tracks?.map((t, i) => `${i + 1}. ${t}`).join("\n"), format: book.format, discs: book.discs,
+    edition: book.edition, isbn: book.isbn, barcode: book.barcode, language: book.language, genres: book.genres, description: book.description,
+    cover, url: book.url, date: today(),
   };
   // {{title}} means something else in YAML, so it is swapped for a plain word until the YAML has been read.
   const info = getFrontMatterInfo(template);
@@ -120,9 +160,12 @@ export function render(template: string, book: BookData, cover: string | undefin
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) own = fill(parsed, values) as Props;
   }
   const props: Props = {};
-  for (const [k, v] of Object.entries(bookProps(book, cover))) if (v !== undefined) props[k] = v;
+  for (const [k, v] of Object.entries(itemProps(book, cover))) if (v !== undefined) props[k] = v;
   for (const [k, v] of Object.entries(own)) if (!(k in props) || (v !== null && v !== "" && v !== undefined)) props[k] = v ?? null;
-  props.type = "book";
+  props.type = kind;
+  // A template made for another kind still works: "to read" becomes "to watch".
+  const { statuses } = KIND[kind];
+  if (KINDS.some((k) => KIND[k].statuses.includes(String(props.status))) && !statuses.includes(String(props.status))) props.status = statuses[0];
   const body = (info.exists ? template.slice(info.contentStart) : template)
     .replace(/\{\{\s*(\w+)\s*\}\}/g, (all, k: string) => (k in values ? asText(values[k as Placeholder]) : all))
     .replace(/\n{3,}/g, "\n\n");

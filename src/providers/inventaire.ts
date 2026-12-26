@@ -26,6 +26,7 @@ const first = (e: Entity | undefined, prop: string) => e?.claims?.[prop]?.[0];
 export const inventaire: Provider = {
   id: "inventaire",
   name: "Inventaire",
+  kinds: ["book"],
   about: "Open data built on Wikidata, no key.",
 
   async byIsbn(isbn) {

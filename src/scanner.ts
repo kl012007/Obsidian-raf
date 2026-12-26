@@ -1,18 +1,19 @@
-import { Modal, Platform, Setting, setIcon } from "obsidian";
-import { findIsbn, toIsbn13 } from "./book";
+import { EventRef, Modal, Notice, Platform, Setting, setIcon } from "obsidian";
+import { findIsbn, toCode, toEan13, toIsbn13, withCode } from "./book";
 import { decode, decodePhoto, grab } from "./decode";
+import { LabelEditor } from "./label-editor";
 import type RafPlugin from "./main";
 import type { AddResult } from "./library";
 
 const STATE_TEXT: Record<AddResult["state"], string> = {
   added: "Added",
   exists: "Already on your shelf",
-  missing: "No source knows this book",
+  missing: "No source knows this one",
   failed: "Couldn't look it up",
 };
 
 /**
- * Scans books with live video, or with photos where video isn't allowed.
+ * Scans barcodes with live video, or with photos where video isn't allowed.
  * Obsidian for Android has no camera permission, so live video doesn't work
  * there. A photo does, because the phone's own camera app takes it.
  */
@@ -23,6 +24,8 @@ export class ScanModal extends Modal {
   private hint!: HTMLElement;
   private results!: HTMLElement;
   private frame!: HTMLElement;
+  private labels: LabelEditor | null = null;
+  private changes: EventRef | null = null;
 
   constructor(private plugin: RafPlugin) {
     super(plugin.app);
@@ -31,7 +34,7 @@ export class ScanModal extends Modal {
   onOpen(): void {
     const { settings, sync } = this.plugin;
     this.modalEl.addClass("raf-scan");
-    this.setTitle("Scan a book");
+    this.setTitle("Scan a barcode");
 
     this.frame = this.contentEl.createDiv("raf-scan-frame");
     const video = this.frame.createEl("video");
@@ -54,26 +57,41 @@ export class ScanModal extends Modal {
 
     this.results = this.contentEl.createDiv("raf-scan-results");
 
-    if (sync.peerName) {
-      new Setting(this.contentEl).setName(`Send to ${sync.peerName}`).setDesc("Books are added there instead of here.").addToggle((t) =>
-        t.setValue(sync.remoteScan).onChange((v) => (sync.remoteScan = v))
-      );
-    }
+    const labels = this.contentEl.createDiv("raf-scan-labels");
+    labels.createDiv({ cls: "raf-scan-state", text: "Write on every scan" });
+    this.labels = new LabelEditor(labels, { get: () => sync.labelsOf(sync.me).list, set: (list) => sync.setLabels(sync.me, list) });
+    const targets = this.contentEl.createDiv();
+    const choose = () => {
+      targets.empty();
+      for (const peer of sync.ready) {
+        new Setting(targets).setName(`Send to ${peer.name}`).setDesc("What you scan is added there instead of here.").addToggle((t) =>
+          t.setValue(sync.target === peer).onChange((v) => sync.sendScansTo(v ? peer : null))
+        );
+      }
+    };
+    choose();
+    let shown = "";
+    this.changes = sync.on("change", () => {
+      this.labels?.update();
+      const now = sync.ready.map((p) => p.link + p.name + (sync.target === p)).join();
+      if (now !== shown) choose();
+      shown = now;
+    });
     new Setting(this.contentEl).setName("Only barcodes").setDesc("Ignore QR codes.").addToggle((t) =>
       t.setValue(settings.onlyBarcodes).onChange((v) => void this.plugin.save({ onlyBarcodes: v }))
     );
-    new Setting(this.contentEl).setName("Keep scanning").setDesc("Stay open to add several books.").addToggle((t) =>
+    new Setting(this.contentEl).setName("Keep scanning").setDesc("Stay open to add several things.").addToggle((t) =>
       t.setValue(settings.keepScanning).onChange((v) => void this.plugin.save({ keepScanning: v }))
     );
     let typed = "";
     const submit = () => {
-      const isbn = toIsbn13(typed);
-      if (isbn) void this.found(isbn);
-      else this.say("That isn't a complete ISBN. Check the digits.");
+      const code = toCode(typed);
+      if (code) void this.found(code);
+      else this.say("That isn't a complete code. Check the digits.");
     };
     new Setting(this.contentEl)
       .addText((t) => {
-        t.setPlaceholder("Or type the ISBN").onChange((v) => (typed = v));
+        t.setPlaceholder("Or type the number").onChange((v) => (typed = v));
         t.inputEl.inputMode = "numeric";
         t.inputEl.addEventListener("keydown", (e) => e.key === "Enter" && submit());
       })
@@ -84,6 +102,7 @@ export class ScanModal extends Modal {
 
   onClose(): void {
     this.done = true;
+    if (this.changes) this.plugin.sync.offref(this.changes);
     this.stream?.getTracks().forEach((t) => t.stop());
     this.contentEl.empty();
   }
@@ -104,10 +123,11 @@ export class ScanModal extends Modal {
       video.srcObject = stream;
       await video.play();
     } catch {
+      this.stream?.getTracks().forEach((t) => t.stop());
       if (this.done) return;
       this.frame.hide();
       button.addClass("mod-cta");
-      this.say(Platform.isAndroidApp ? "Obsidian on Android can't show live video, so take a photo of the barcode." : "No camera available. Use a photo or type the ISBN.");
+      this.say(Platform.isAndroidApp ? "Obsidian on Android can't show live video, so take a photo of the barcode." : "No camera available. Use a photo or type the number.");
       return;
     }
     this.say("Point the camera at the barcode on the back.");
@@ -134,33 +154,36 @@ export class ScanModal extends Modal {
   }
 
   private read(codes: string[]): void {
-    const isbn = codes.map(findIsbn).find((c) => c);
-    const code = isbn ?? codes[0];
-    // The camera sees the same book many times a second.
+    const known = codes.map(findIsbn).find((c) => c) ?? codes.map(toEan13).find((c) => c);
+    const code = known ?? codes[0];
+    // The camera sees the same thing many times a second.
     const repeat = code === this.last.code && Date.now() - this.last.at < 4000;
     this.last = { code, at: Date.now() };
     if (repeat) return;
-    if (isbn) void this.found(isbn);
-    else this.say("That code isn't a book's. Look for the barcode that starts with 978 or 979.");
+    if (known) void this.found(known);
+    else this.say("There is no ISBN or barcode number in that code.");
   }
 
-  private async found(isbn: string): Promise<void> {
+  private async found(code: string): Promise<void> {
     if (this.done) return;
     navigator.vibrate?.(40);
     this.frame.addClass("is-hit");
     window.setTimeout(() => this.frame.removeClass("is-hit"), 500);
     const keep = this.plugin.settings.keepScanning;
-    this.say(keep || this.plugin.sync.sendsScans ? "Got it. Next book…" : "Got it.");
+    const { target } = this.plugin.sync;
+    this.say(keep || target ? "Got it. Next one…" : "Got it.");
 
     const row = createDiv("raf-scan-result is-busy");
     this.results.prepend(row);
-    const title = row.createDiv({ cls: "raf-scan-title", text: isbn });
-    const state = row.createDiv({ cls: "raf-scan-state", text: this.plugin.sync.sendsScans ? `Sent to ${this.plugin.sync.peerName}…` : "Looking it up…" });
-    const result = await this.plugin.scanned(isbn);
+    const title = row.createDiv({ cls: "raf-scan-title", text: code });
+    const state = row.createDiv({ cls: "raf-scan-state", text: target ? `Sent to ${target.name}…` : "Looking it up…" });
+    const result = await this.plugin.sync.scan(code);
     row.removeClass("is-busy");
     row.addClass(`is-${result.state}`);
-    title.setText(result.title ?? isbn);
-    state.setText(result.message ?? STATE_TEXT[result.state]);
+    const said = result.message ?? STATE_TEXT[result.state];
+    title.setText(result.title ?? code);
+    state.setText(said);
+    if (this.done && !result.file) new Notice(`${result.title ?? code}: ${said}`);
     const { file } = result;
     if (file) {
       row.addClass("is-link");
@@ -176,7 +199,12 @@ export class ScanModal extends Modal {
       const search = row.createEl("button", { text: "Search by name" });
       search.addEventListener("click", () => {
         this.close();
-        this.plugin.openSearch("", isbn);
+        this.plugin.openSearch("", code);
+      });
+      const byHand = row.createEl("button", { text: "Add it yourself" });
+      byHand.addEventListener("click", () => {
+        this.close();
+        this.plugin.openForm(withCode({ source: "", kind: toIsbn13(code) ? "book" : "movie" }, code));
       });
     }
   }

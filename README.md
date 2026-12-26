@@ -1,1 +1,120 @@
-# Obsidian-raf
+# Raf for Obsidian
+
+Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the title, cover and details from Turkish and English sources. *Raf* is Turkish for *shelf*.
+
+![The shelf](docs/shelf.png)
+
+- **Barcode scanner** in Obsidian, with a switch to ignore QR codes.
+- **A shelf** with books, DVD, Blu-ray and 4K cases, CDs, vinyl and cassettes. Special editions and albums with several discs come in a bigger case.
+- **Every item is a note**, made from a template that you can change. The shelf is a view for Obsidian's own Bases, so you can filter, sort and group it, or show it as a table.
+- **Many sources at once.** You decide which one ranks higher.
+- **Your own covers and details** for things that no source knows.
+- **Sync and scan with other devices** over Wi-Fi, with [LAN Link](https://github.com/kl012007/obsidian-lan-link). No account or server.
+
+## Install
+
+Needs Obsidian 1.11.4 or newer.
+
+**With BRAT (easiest, and works on iPhone):** install the BRAT community plugin, choose **Add beta plugin**, enter `kl012007/obsidian-raf`, then turn on **Raf** under Settings → Community plugins.
+
+**By hand:** download the files from the [latest release](https://github.com/kl012007/obsidian-raf/releases/latest). Copy `main.js`, `manifest.json` and `styles.css` into `<your vault>/.obsidian/plugins/raf/`, restart Obsidian, then turn on **Raf** under Settings → Community plugins.
+
+## Add something
+
+Open the shelf with the icon on the left, or the command **Open library**. From there:
+
+- **Scan** a barcode. Keep the scanner open to add several in a row.
+- **Search** by name, ISBN or barcode.
+- **Add it yourself** if no source knows it. Choose a cover, take a photo of it, or paste an image link. The pencil on each note changes the details and cover later.
+
+**On Android**, Obsidian isn't allowed to use the camera directly, so the scanner takes a photo of the barcode instead.
+
+## Sources
+
+| Source | For | Key |
+| --- | --- | --- |
+| D&R | Turkish books, music | No |
+| Kitapyurdu | Turkish books | No |
+| Google Books | Books | Free, recommended: without one it often refuses |
+| Open Library, Inventaire | Books | No |
+| Hardcover | Books | Free, needed |
+| Apple | Books, music | No |
+| MusicBrainz, Deezer | Music | No |
+| TMDB | Movies | Free, needed |
+| Wikidata and Wikipedia | Movies | No |
+| UPCitemdb | Names behind DVD and CD barcodes, 100 a day | No |
+
+All sources that are turned on get asked. If several know the same thing, the higher one wins, and the others fill the gaps. Turkish stores go last for books that aren't Turkish, which you can turn off.
+
+D&R and Kitapyurdu have no public API. Raf reads their websites, so they can stop working when those change. Raf only sends the code or name that you look up. Keys are kept in Obsidian's secret storage, not in your vault.
+
+There is no good free source for movie barcodes. If a DVD isn't found, search for it by name and it keeps the barcode you scanned.
+
+## Pages and templates
+
+Raf makes a `Library` folder with `Library.base`, your notes, covers and `Templates`. Change the templates, or add your own, for a review, a reading log or anything else. Settings has a default for each kind, and the command **Add a template to this note** extends a single note without losing what you wrote.
+
+You can use placeholders such as `{{title}}`, `{{authors}}`, `{{description}}` and `{{tracks}}`. The settings list them all.
+
+This block shows the cover, status, progress and rating. Leave out what you don't want:
+
+````markdown
+```raf
+show: cover, status, progress, rating
+```
+````
+
+## Other devices
+
+Install LAN Link on each device too and connect them. Raf then keeps the libraries the same.
+
+- If both devices changed a note, the text of both is kept.
+- Deletions are only followed if you turn that on. They go to the trash.
+- Notes you move out of the library folder stay on the other device.
+
+### Scan hub
+
+![The scan hub](docs/hub.png)
+
+Use several phones as scanners for one library at the same time. This needs LAN Link 0.4.0 or newer on the device with the library.
+
+1. Connect each phone to that device in LAN Link.
+2. Open **Scan hub** there and choose **Open the scanners**.
+3. Scan.
+
+The hub shows what each scanner scanned last, and what went wrong. From there you can try again, search by name, or add it yourself.
+
+**Labels**, such as shelf or column, are written on everything that is scanned. Set them for all scanners or for one, in the hub or on the phone. The + and − buttons go to the next or previous column. Scanning something you already have updates its labels, so that is also how to move things.
+
+## Experimental: opening animation
+
+![A book opening](docs/opening.png)
+
+Turn it on under Settings → Raf → Experimental. Tapping something on the shelf then opens a small info window. Tap it again, and the book, case or record turns to you and opens before you go to its page.
+
+## Tested so far
+
+- Tested with up to three desktop Obsidian instances, some in mobile mode, on a simulated network. **Not yet tested on physical phones.**
+{{TESTED}}
+
+## Important Notice
+
+Please keep in mind this is a personal endeavour filled with some clanker-slop however any issue reported is always welcome
+
+## Release
+
+Bump `version` in `manifest.json` (and add it to `versions.json`), then push to `main`. A workflow builds and publishes the release.
+
+## Build
+
+`npm install && npm run build`. Run the tests with `npm test`.
+
+## Thanks
+
+- [Kitap](https://github.com/m24ih/obsidian-kitap) (MIT) worked out how to read D&R and Kitapyurdu.
+- [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT) reads the barcodes.
+- Movie data from [TMDB](https://www.themoviedb.org), if you add a key. This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+## License
+
+[MIT](LICENSE)

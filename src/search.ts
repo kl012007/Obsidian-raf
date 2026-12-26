@@ -1,35 +1,46 @@
 import { Modal, Notice, Setting } from "obsidian";
-import { BookData, findIsbn } from "./book";
-import { lookupIsbn, SearchHit, searchText, SourceReport } from "./lookup";
+import { BookData, findIsbn, toCode, toIsbn13, withCode } from "./book";
+import { kindTabs } from "./form";
+import { Kind, KIND } from "./kinds";
+import { lookupCode, SearchHit, searchText, SourceReport } from "./lookup";
 import type RafPlugin from "./main";
 
-/** Finds a book by name or ISBN, or adds one by hand. */
+/** Finds a book, film or album by name or code. */
 export class SearchModal extends Modal {
   private run = 0;
-  private template: string;
+  private template: string | undefined;
 
-  /** `isbn` is one that no source knew: the book that gets picked is saved under it. */
-  constructor(private plugin: RafPlugin, private query = "", private isbn?: string) {
+  /** `code` is one that no source knew: what gets picked is saved under it. */
+  constructor(private plugin: RafPlugin, private query: string, private code: string | undefined, private kind: Kind) {
     super(plugin.app);
-    this.template = plugin.settings.template;
   }
 
   onOpen(): void {
     this.modalEl.addClass("raf-search");
-    this.setTitle("Add a book");
+    this.setTitle("Add to your shelf");
+    kindTabs(this.contentEl, this.kind, (k) => {
+      this.kind = k;
+      this.plugin.lastKind = k;
+      this.template = undefined;
+      this.onKind();
+      if (input.value.trim()) void this.search(input.value.trim(), list, foot);
+    });
     const form = this.contentEl.createEl("form", { cls: "raf-search-form" });
-    const input = form.createEl("input", { type: "search", placeholder: "Title, author or ISBN", value: this.query });
+    const input = form.createEl("input", { type: "search", value: this.query });
     input.enterKeyHint = "search";
     form.createEl("button", { text: "Search", type: "submit", cls: "mod-cta" });
 
     const names = this.plugin.library.templateNames();
-    if (this.plugin.settings.chooseTemplate && names.length > 1) {
-      new Setting(this.contentEl).setName("Page template").addDropdown((d) => {
+    const template = new Setting(this.contentEl).setName("Page template");
+    template.settingEl.toggle(this.plugin.settings.chooseTemplate && names.length > 1);
+    this.onKind = () => {
+      input.placeholder = `Title, ${KIND[this.kind].creatorLabel.toLowerCase()} or ${this.kind === "book" ? "ISBN" : "barcode"}`;
+      template.clear().addDropdown((d) => {
         names.forEach((n) => d.addOption(n, n));
-        d.setValue(names.includes(this.template) ? this.template : names[0]).onChange((v) => (this.template = v));
-        this.template = d.getValue();
+        d.setValue(this.plugin.settings.templates[this.kind]).onChange((v) => (this.template = v));
       });
-    }
+    };
+    this.onKind();
     const list = this.contentEl.createDiv("raf-search-list");
     const foot = this.contentEl.createDiv("raf-search-foot");
 
@@ -41,6 +52,9 @@ export class SearchModal extends Modal {
     input.focus();
     if (this.query) void this.search(this.query, list, foot);
   }
+
+  /** Set up by onOpen: puts the chosen kind's words and template in place. */
+  private onKind = (): void => {};
 
   onClose(): void {
     this.run++;
@@ -54,33 +68,34 @@ export class SearchModal extends Modal {
     foot.empty();
     for (let i = 0; i < 3; i++) list.createDiv("raf-search-hit is-loading");
     const opts = this.plugin.lookupOptions();
-    const isbn = findIsbn(query);
+    const code = findIsbn(query) ?? toCode(query);
     let hits: SearchHit[];
     let report: SourceReport[];
-    if (isbn) {
-      const r = await lookupIsbn(isbn, opts);
+    if (code) {
+      const r = await lookupCode(code, opts);
       hits = r.book.title ? [{ books: [r.book], merged: r.book }] : [];
       report = r.report;
-    } else ({ hits, report } = await searchText(query, opts));
+    } else ({ hits, report } = await searchText(query, opts, this.kind));
     if (run !== this.run) return;
 
     list.empty();
     if (!hits.length) list.createEl("p", { cls: "raf-empty", text: "Nothing found." });
-    for (const hit of hits.slice(0, 30)) this.row(list, hit, !!isbn);
+    for (const hit of hits.slice(0, 30)) this.row(list, hit, !!code);
 
     const problems = report.filter((r) => r.state === "failed");
     if (problems.length) foot.createEl("p", { text: `No answer from ${problems.map((r) => `${r.name} (${r.error})`).join(", ")}.` });
-    const byHand = foot.createEl("button", { text: `Add “${isbn ?? query}” by hand` });
-    byHand.addEventListener("click", () => {
-      const code = isbn ?? this.isbn;
-      void this.add(() => this.plugin.library.add({ source: "", title: query, ...(code ? { isbn: code } : {}) }, this.template), byHand);
+    foot.createEl("button", { text: hits.length ? "Not here? Add it yourself" : "Add it yourself" }).addEventListener("click", () => {
+      const own = code ?? this.code;
+      const draft: BookData = { source: "", kind: code && toIsbn13(code) ? "book" : this.kind, title: code ? "" : query };
+      this.close();
+      this.plugin.openForm(own ? withCode(draft, own) : draft);
     });
   }
 
   private row(list: HTMLElement, hit: SearchHit, complete: boolean): void {
     const { merged: b } = hit;
     const row = list.createEl("button", { cls: "raf-search-hit" });
-    const cover = row.createDiv("raf-search-cover");
+    const cover = row.createDiv(`raf-search-cover${b.kind === "music" ? " is-square" : ""}`);
     if (b.cover) {
       const img = cover.createEl("img", { attr: { loading: "lazy", alt: "", referrerpolicy: "no-referrer" } });
       img.addEventListener("error", () => img.remove());
@@ -88,13 +103,12 @@ export class SearchModal extends Modal {
     }
     const text = row.createDiv("raf-search-text");
     text.createDiv({ cls: "raf-search-title", text: b.title });
-    text.createDiv({ cls: "raf-search-meta", text: [b.authors?.join(", "), b.publisher, b.year].filter(Boolean).join(" · ") });
+    text.createDiv({ cls: "raf-search-meta", text: [b.authors?.join(", "), b.publisher, b.year, b.format, b.discs && b.discs > 1 ? `${b.discs} discs` : "", b.edition].filter(Boolean).join(" · ") });
     const tags = text.createDiv("raf-search-tags");
     if (this.plugin.library.find(b)) tags.createSpan({ cls: "raf-tag is-owned", text: "On your shelf" });
     for (const s of b.source.split(", ")) tags.createSpan({ cls: "raf-tag", text: s });
     row.addEventListener("click", () => {
-      const pick: SearchHit = this.isbn ? withIsbn(hit, this.isbn) : hit;
-      void this.add(() => (complete ? this.plugin.library.add(b, this.template) : this.plugin.library.addHit(pick, this.template)), row);
+      void this.add(() => (complete && !this.code ? this.plugin.library.add(b, this.template) : this.plugin.library.addHit(hit, this.template, this.code)), row);
     });
   }
 
@@ -106,17 +120,11 @@ export class SearchModal extends Modal {
       const { state, file, title } = await work();
       if (state === "exists") new Notice(`${title} is already on your shelf`);
       this.close();
-      if (file) await this.plugin.openBook(file);
+      if (file) await this.plugin.added(file, this.code);
     } catch (e) {
-      new Notice(`Couldn't add the book: ${(e as Error).message}`);
+      new Notice(`Couldn't add it: ${(e as Error).message}`);
       this.contentEl.removeClass("is-busy");
       el.removeClass("is-loading");
     }
   }
 }
-
-/** The scanned copy's ISBN replaces the one of whichever edition the source had. */
-const withIsbn = (hit: SearchHit, isbn: string): SearchHit => {
-  const set = (b: BookData): BookData => ({ ...b, isbn });
-  return { books: hit.books.map(set), merged: set(hit.merged) };
-};

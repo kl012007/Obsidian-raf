@@ -13,6 +13,7 @@ const textOf = (el: Element | null | undefined) => el?.textContent?.replace(/\s+
 export const kitapyurdu: Provider = {
   id: "kitapyurdu",
   name: "Kitapyurdu",
+  kinds: ["book"],
   about: "Turkish bookstore, no key. Reads its website, so it can break.",
   turkish: true,
 

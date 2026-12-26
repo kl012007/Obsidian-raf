@@ -1,25 +1,29 @@
-import { requestUrl, RequestUrlParam } from "obsidian";
+import { requestUrl, RequestUrlParam, RequestUrlResponse } from "obsidian";
 
 /** requestUrl instead of fetch: it isn't blocked by CORS and works the same on phones. */
-export async function request(param: RequestUrlParam, timeout = 12_000): Promise<{ status: number; text: string }> {
+export async function request(param: RequestUrlParam, timeout = 12_000): Promise<RequestUrlResponse> {
   let timer = 0;
   const late = new Promise<never>((_, reject) => {
     timer = window.setTimeout(() => reject(new Error("No answer in time")), timeout);
   });
   try {
-    const res = await Promise.race([requestUrl({ ...param, throw: false }), late]);
-    return { status: res.status, text: res.text };
+    return await Promise.race([requestUrl({ ...param, throw: false }), late]);
   } finally {
     window.clearTimeout(timer);
   }
 }
 
+/** An error that a source answered with. */
+export class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(status === 429 ? "Too many requests, try again later" : status === 401 || status === 403 ? `Access refused (${status})` : `Error ${status}`);
+  }
+}
+
 export async function getText(param: RequestUrlParam): Promise<string> {
-  const { status, text } = await request(param);
-  if (status === 429) throw new Error("Too many requests, try again later");
-  if (status === 401 || status === 403) throw new Error(`Access refused (${status})`);
-  if (status >= 400) throw new Error(`Error ${status}`);
-  return text;
+  const res = await request(param);
+  if (res.status >= 400) throw new HttpError(res.status);
+  return res.text;
 }
 
 export async function getJson<T>(param: RequestUrlParam): Promise<T> {

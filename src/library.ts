@@ -1,9 +1,12 @@
-import { App, normalizePath, requestUrl, TAbstractFile, TFile, TFolder } from "obsidian";
-import { BookData, compact, fold, toIsbn13 } from "./book";
-import { completeHit, lookupIsbn, LookupOptions, SearchHit, SourceReport } from "./lookup";
+import { App, normalizePath, TAbstractFile, TFile, TFolder } from "obsidian";
+import { BookData, codeOf, compact, fold, toEan13, toIsbn13 } from "./book";
+import { request } from "./http";
+import { Kind, KIND, toKind } from "./kinds";
+import { Label, labelProps } from "./labels";
+import { completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
 import type { RafSettings } from "./settings-data";
-import { BookRecord, Index, Props, safeName, stampOf } from "./sync-core";
-import { applyTemplate, bookProps, joinNote, render, splitNote, STARTER_TEMPLATES, Status, today } from "./template";
+import { BookRecord, Index, Props, safeName, same, stampOf } from "./sync-core";
+import { applyTemplate, itemProps, joinNote, render, splitNote, STARTER_TEMPLATES, today } from "./template";
 
 export type AddState = "added" | "exists" | "missing" | "failed";
 export interface AddResult {
@@ -17,17 +20,24 @@ export interface AddResult {
 const COVER = "raf-cover:";
 
 export function bookId(props: Props | undefined | null): string | null {
-  if (props?.type !== "book") return null;
-  const isbn = toIsbn13(props.isbn);
-  if (isbn) return isbn;
+  const kind = toKind(props?.type);
+  if (!props || !kind) return null;
+  const code = codeIn(props, kind);
+  if (code) return code;
   if (typeof props.bookId === "string" && props.bookId) return props.bookId;
-  const authors = Array.isArray(props.authors) ? props.authors : [props.authors];
-  return `t:${fold(String(props.title ?? ""))}|${fold(String(authors[0] ?? ""))}`;
+  return `t:${kind === "book" ? "" : `${kind}:`}${fold(String(props.title ?? ""))}|${fold(creators(props, kind)[0] ?? "")}`;
 }
+
+const codeIn = (props: Props, kind: Kind): string | null => (kind === "book" ? toIsbn13(props.isbn) : null) ?? toEan13(props.barcode);
+
+export const creators = (props: Props, kind: Kind): string[] =>
+  [props[KIND[kind].creator]].flat().filter((c) => typeof c === "string" || typeof c === "number").map(String);
 
 export class Library {
   /** Book id to its note. Rebuilt when asked for after something changed. */
   private index: Map<string, TFile> | null = null;
+  private busy = 0;
+  private line: (() => void)[] = [];
   private adding = new Map<string, Promise<AddResult>>();
   /** Notes just written, which Obsidian hasn't read the properties of yet. */
   private recent = new Map<string, TFile>();
@@ -35,7 +45,7 @@ export class Library {
   constructor(private app: App, private settings: () => RafSettings, private lookup: () => LookupOptions) {}
 
   get folder(): string {
-    return normalizePath(this.settings().folder || "Books");
+    return normalizePath(this.settings().folder || "Library");
   }
   get basePath(): string {
     return `${this.folder}/Library.base`;
@@ -74,39 +84,80 @@ export class Library {
     return this.app.metadataCache.getFileCache(file)?.frontmatter;
   }
 
+  /** By ISBN or barcode. A book can have both. */
+  private byCode(code: string | undefined): TFile | undefined {
+    if (!code) return undefined;
+    const books = this.books();
+    return books.get(code) ?? [...books.values()].find((f) => toEan13(this.props(f)?.barcode) === code);
+  }
+
   find(book: BookData): TFile | undefined {
     const books = this.books();
-    const isbn = toIsbn13(book.isbn);
-    const known = isbn && books.get(isbn);
+    const code = codeOf(book);
+    const known = this.byCode(book.isbn) ?? this.byCode(book.barcode);
     if (known) return known;
+    const kind = book.kind ?? "book";
     const title = fold(book.title ?? "");
     const author = fold(book.authors?.[0] ?? "");
     return [...books.values()].find((f) => {
       const p = this.props(f);
-      // Another ISBN is another edition, so names only count when one of the two has none.
-      if (isbn && toIsbn13(p?.isbn)) return false;
-      return fold(String(p?.title ?? "")) === title && fold(String([p?.authors].flat()[0] ?? "")) === author;
+      if (p?.type !== kind || fold(String(p.title ?? "")) !== title) return false;
+      // Another code is another edition, so names only count when one of the two has none.
+      if (code && codeIn(p, kind)) return false;
+      if (kind === "movie" && book.year && Number(p.year) && Math.abs(book.year - Number(p.year)) > 1) return false;
+      const theirs = fold(creators(p, kind)[0] ?? "");
+      // Film searches often leave the director out.
+      return theirs === author || (kind === "movie" && (!author || !theirs));
     });
   }
 
-  /** Looks up an ISBN and adds the book. Two quick scans of one book share the same work. */
-  addIsbn(isbn: string, template?: string): Promise<AddResult> {
-    const running = this.adding.get(isbn);
+  /**
+   * Looks up an ISBN or barcode and adds what it is, with labels such as the column it stands in.
+   * Something that is there already gets the labels too, so scanning is also how to move things.
+   */
+  async addCode(code: string, template?: string, labels: Label[] = []): Promise<AddResult> {
+    const result = await this.lookUp(code, template);
+    if (result.file) await this.label(result.file, labels).catch((e) => console.error("Raf: could not label", code, e));
+    return result;
+  }
+
+  async label(file: TFile, labels: Label[]): Promise<void> {
+    const props = labelProps(labels);
+    if (!Object.keys(props).length) return;
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => void Object.assign(fm, props));
+  }
+
+  /** Two quick scans of one thing share the same work. */
+  private lookUp(code: string, template?: string): Promise<AddResult> {
+    const running = this.adding.get(code);
     if (running) return running;
-    const work = this.addNew(isbn, template)
+    const work = this.turn(() => this.addNew(code, template))
       .catch((e): AddResult => {
-        console.error("Raf: could not add", isbn, e);
+        console.error("Raf: could not add", code, e);
         return { state: "failed" };
       })
-      .finally(() => this.adding.delete(isbn));
-    this.adding.set(isbn, work);
+      .finally(() => this.adding.delete(code));
+    this.adding.set(code, work);
     return work;
   }
 
-  private async addNew(isbn: string, template?: string): Promise<AddResult> {
-    const have = this.books().get(isbn);
+  /** Several scanners can be fast, and sources refuse to answer when asked too much at once. */
+  private async turn<T>(work: () => Promise<T>): Promise<T> {
+    if (this.busy >= 3) await new Promise<void>((go) => this.line.push(go));
+    else this.busy++;
+    try {
+      return await work();
+    } finally {
+      const next = this.line.shift();
+      if (next) next();
+      else this.busy--;
+    }
+  }
+
+  private async addNew(code: string, template?: string): Promise<AddResult> {
+    const have = this.byCode(code);
     if (have) return { state: "exists", file: have, title: this.title(have) };
-    const { book, report } = await lookupIsbn(isbn, this.lookup());
+    const { book, report } = await lookupCode(code, this.lookup());
     if (!book.title) {
       const offline = report.every((r) => r.state === "failed" || r.state === "needs key");
       return { state: offline ? "failed" : "missing", report };
@@ -114,25 +165,34 @@ export class Library {
     return { ...(await this.add(book, template)), report };
   }
 
-  async addHit(hit: SearchHit, template?: string): Promise<AddResult> {
+  /** `code` is what was scanned, if the search was for something no source knew. */
+  async addHit(hit: SearchHit, template?: string, code?: string): Promise<AddResult> {
     const have = this.find(hit.merged);
     if (have) return { state: "exists", file: have, title: this.title(have) };
-    return this.add(await completeHit(hit, this.lookup()), template);
+    return this.add(await completeHit(hit, this.lookup(), code), template);
   }
 
-  async add(book: BookData, template = this.settings().template): Promise<AddResult> {
+  /** `image` is a cover the user chose. */
+  async add(book: BookData, template?: string, image?: Picture): Promise<AddResult> {
     const have = this.find(book);
     if (have) return { state: "exists", file: have, title: this.title(have) };
+    const kind = book.kind ?? "book";
     await this.setUp();
-    const cover = await this.saveCover(book);
-    let note = render(await this.readTemplate(template), book, cover);
-    if (!book.isbn) {
+    const own = codeOf(book) ? undefined : crypto.randomUUID();
+    const cover = image ? await this.saveImage(image, book.title ?? "") : await this.saveCover(book, own);
+    let note = render(await this.readTemplate(template ?? this.settings().templates[kind]), book, cover);
+    if (own) {
       const { props, body } = splitNote(note);
-      note = joinNote({ ...props, bookId: crypto.randomUUID() }, body);
+      note = joinNote({ ...props, bookId: own }, body);
     }
-    const file = await this.app.vault.create(this.freePath(book.title ?? "", book.authors?.[0]), note);
+    await this.ensureFolder(this.folderOf(kind));
+    const file = await this.app.vault.create(this.freePath(kind, book.title ?? "", book.authors?.[0]), note);
     this.remember(bookId(splitNote(note).props), file);
     return { state: "added", file, title: book.title };
+  }
+
+  private folderOf(kind: Kind): string {
+    return `${this.folder}/${KIND[kind].many}`;
   }
 
   private remember(id: string | null, file: TFile): void {
@@ -144,17 +204,17 @@ export class Library {
     return String(this.props(file)?.title ?? file.basename);
   }
 
-  /** Looks a book up again and fills in what its note is missing. Returns how many properties were added. */
+  /** Looks something up again and fills in what its note is missing. Returns how many properties were added. */
   async refresh(file: TFile): Promise<number> {
     const before = this.props(file) ?? {};
-    const isbn = toIsbn13(before.isbn);
-    if (!isbn) throw new Error("This book has no ISBN to look up");
-    const { book } = await lookupIsbn(isbn, this.lookup());
-    if (!book.title) throw new Error("No source knows this book");
+    const code = codeIn(before, toKind(before.type) ?? "book");
+    if (!code) throw new Error("This one has no ISBN or barcode to look up");
+    const { book } = await lookupCode(code, this.lookup());
+    if (!book.title) throw new Error("No source knows this one");
     const cover = before.cover ? undefined : await this.saveCover(book);
     let added = 0;
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
-      for (const [k, v] of Object.entries(compact(bookProps(book, cover) as unknown as BookData))) {
+      for (const [k, v] of Object.entries(compact(itemProps(book, cover) as unknown as BookData))) {
         if (fm[k] === undefined || fm[k] === null || fm[k] === "") {
           fm[k] = v;
           added++;
@@ -164,13 +224,41 @@ export class Library {
     return added;
   }
 
-  async setStatus(file: TFile, status: Status): Promise<void> {
+  async setStatus(file: TFile, status: string): Promise<void> {
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      const { doing, done } = KIND[toKind(fm.type) ?? "book"];
       fm.status = status;
-      if (status === "reading" && !fm.started) fm.started = today();
-      if (status === "finished") {
+      if (status === doing && !fm.started) fm.started = today();
+      if (status === done) {
         if (!fm.finished) fm.finished = today();
         if (typeof fm.pages === "number") fm.progress = fm.pages;
+      }
+    });
+  }
+
+  /** Reads a note back into the form that sources answer in. */
+  read(file: TFile): BookData {
+    const p = this.props(file) ?? {};
+    const kind = toKind(p.type) ?? "book";
+    const text = (k: string) => (typeof p[k] === "string" || typeof p[k] === "number" ? String(p[k]) : undefined);
+    const many = (k: string) => (Array.isArray(p[k]) ? (p[k] as unknown[]).map(String) : text(k) ? [text(k) as string] : undefined);
+    const number = (k: string) => Number(p[k]) || undefined;
+    return {
+      source: "", kind, title: this.title(file), subtitle: text("subtitle"), originalTitle: text("originalTitle"), authors: creators(p, kind),
+      translators: many("translators"), cast: many("cast"), publisher: text(KIND[kind].maker), year: number("year"), pages: number("pages"),
+      minutes: number("minutes"), format: text("format"), discs: number("discs"), edition: text("edition"), big: typeof p.big === "boolean" ? p.big : undefined,
+      isbn: text("isbn"), barcode: toEan13(p.barcode) ?? undefined, language: text("language"), genres: many("genres"), url: text("url"),
+    };
+  }
+
+  /** Writes details the user changed. Emptied ones are removed. */
+  async edit(file: TFile, book: BookData, image?: Picture | null): Promise<void> {
+    const cover = image ? await this.saveImage(image, book.title ?? "") : undefined;
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      for (const [k, v] of Object.entries(itemProps(book, cover))) {
+        if (k === "type" || k === "added" || (k === "cover" && image === undefined)) continue;
+        if (v === undefined || v === "" || (Array.isArray(v) && !v.length)) delete fm[k];
+        else fm[k] = v;
       }
     });
   }
@@ -193,15 +281,8 @@ export class Library {
   }
 
   async useTemplate(file: TFile, name: string): Promise<void> {
-    const p = this.props(file) ?? {};
-    const text = (k: string) => (typeof p[k] === "string" || typeof p[k] === "number" ? String(p[k]) : undefined);
-    const many = (k: string) => (Array.isArray(p[k]) ? (p[k] as unknown[]).map(String) : text(k) ? [text(k) as string] : undefined);
-    const book: BookData = {
-      source: "", title: this.title(file), subtitle: text("subtitle"), originalTitle: text("originalTitle"), authors: many("authors"),
-      translators: many("translators"), publisher: text("publisher"), year: Number(p.year) || undefined, pages: Number(p.pages) || undefined,
-      isbn: text("isbn"), language: text("language"), genres: many("genres"), url: text("url"),
-    };
-    const rendered = render(await this.readTemplate(name), book, text("cover"));
+    const cover = this.props(file)?.cover;
+    const rendered = render(await this.readTemplate(name), this.read(file), typeof cover === "string" ? cover : undefined);
     await this.app.vault.process(file, (note) => applyTemplate(note, rendered));
   }
 
@@ -224,35 +305,42 @@ export class Library {
     }
   }
 
-  private freePath(title: string, author?: string): string {
+  private freePath(kind: Kind, title: string, author?: string): string {
     const taken = new Set(this.app.vault.getAllLoadedFiles().map((f) => f.path.toLowerCase()));
     const name = safeName(title);
     const options = [name, ...(author ? [safeName(`${name} (${author})`)] : [])];
     for (let n = 2; ; n++) {
       for (const o of options.splice(0)) {
-        const path = `${this.folder}/${o}.md`;
+        const path = `${this.folderOf(kind)}/${o}.md`;
         if (!taken.has(path.toLowerCase())) return path;
       }
       options.push(`${name} ${n}`);
     }
   }
 
-  private async saveCover(book: BookData): Promise<string | undefined> {
+  /** `own` tells apart two things with the same name and no code. */
+  private async saveCover(book: BookData, own = ""): Promise<string | undefined> {
     const urls = book.covers ?? (book.cover ? [book.cover] : []);
     if (!this.settings().downloadCovers) return urls[0];
     let unreachable: string | undefined;
     for (const url of urls.slice(0, 5)) {
       try {
-        const res = await requestUrl({ url, throw: false });
+        const res = await request({ url }, 15_000);
         const ext = res.status < 400 ? imageType(res.arrayBuffer) : null;
         if (!ext) continue;
-        return coverLink(await this.writeCover(`${book.isbn ?? safeName(book.title ?? "cover")}.${ext}`, res.arrayBuffer));
+        return coverLink(await this.writeCover(`${codeOf(book) ?? `${shortName(book.title ?? "")} ${own.slice(0, 8)}`}.${ext}`, res.arrayBuffer));
       } catch {
         unreachable ??= url; // Try the next source's cover.
       }
     }
     // Shown from the web instead, once there is a connection.
     return unreachable;
+  }
+
+  /** Saves a cover the user chose, always as a new file, so the other device can tell it from the old one. */
+  private async saveImage(image: Picture, title: string): Promise<string> {
+    if (typeof image === "string") return (await this.saveCover({ source: "", title, cover: image }, crypto.randomUUID())) ?? image;
+    return coverLink(await this.writeCover(`${shortName(title)} ${crypto.randomUUID().slice(0, 8)}.jpg`, image));
   }
 
   /** Never replaces an image that is already there. */
@@ -268,7 +356,9 @@ export class Library {
     const raw = this.props(file)?.cover;
     if (typeof raw !== "string" || !raw) return null;
     if (/^https:\/\//.test(raw)) return raw;
-    const target = this.app.metadataCache.getFirstLinkpathDest(raw.replace(/^!?\[\[|\]\]$/g, "").split("|")[0], file.path);
+    const link = raw.replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
+    // By path first: Obsidian takes a moment to find links to a new file.
+    const target = this.app.vault.getFileByPath(link) ?? this.app.metadataCache.getFirstLinkpathDest(link, file.path);
     return target ? this.app.vault.getResourcePath(target) : null;
   }
 
@@ -276,8 +366,11 @@ export class Library {
 
   async record(id: string): Promise<BookRecord | null> {
     const file = this.books().get(id);
-    if (!file) return null;
-    const { props, body } = splitNote(await this.app.vault.cachedRead(file));
+    return file ? this.toRecord(id, file, await this.app.vault.cachedRead(file)) : null;
+  }
+
+  private toRecord(id: string, file: TFile, note: string): BookRecord {
+    const { props, body } = splitNote(note);
     if (typeof props.cover === "string") {
       const local = props.cover.match(/^!?\[\[(.+?)(\|.*)?\]\]$/)?.[1];
       if (local?.startsWith(`${this.covers}/`)) props.cover = COVER + local.slice(this.covers.length + 1);
@@ -294,26 +387,41 @@ export class Library {
     return out;
   }
 
-  /** Saves a synced book. Returns the name of a cover that is missing here, if any. */
-  async save(r: BookRecord): Promise<string | null> {
-    const props = { ...r.props, type: "book" } as Props;
-    let missing: string | null = null;
-    if (typeof props.cover === "string" && props.cover.startsWith(COVER)) {
-      const name = coverName(props.cover.slice(COVER.length));
-      if (name) {
-        props.cover = coverLink(`${this.covers}/${name}`);
-        if (!(await this.app.vault.adapter.exists(`${this.covers}/${name}`))) missing = name;
-      } else delete props.cover;
-    }
-    const note = joinNote(props, r.body);
-    const file = this.books().get(r.id);
-    if (file) await this.app.vault.process(file, () => note);
-    else {
+  /**
+   * Saves a synced book. `combine` gets the note as it is at that very moment, so nothing typed meanwhile is lost.
+   * `was` is the id it had before, if it changed. Also returns the name of a cover that is missing here.
+   */
+  async save(theirs: BookRecord, combine: (mine: BookRecord) => BookRecord, was?: string): Promise<{ saved: BookRecord; changed: boolean; missing: string | null }> {
+    const file = this.books().get(theirs.id) ?? (was ? this.books().get(was) : undefined);
+    let saved = theirs;
+    let changed = true;
+    if (file) {
+      await this.app.vault.process(file, (note) => {
+        const mine = this.toRecord(theirs.id, file, note);
+        saved = combine(mine);
+        changed = !same(stampOf(saved), stampOf(mine));
+        return changed ? joinNote(this.localProps(saved), saved.body) : note;
+      });
+    } else {
+      const kind = toKind(theirs.props.type) ?? "book";
       await this.setUp();
-      this.remember(r.id, await this.app.vault.create(this.freePath(r.name), note));
+      await this.ensureFolder(this.folderOf(kind));
+      this.remember(theirs.id, await this.app.vault.create(this.freePath(kind, theirs.name), joinNote(this.localProps(theirs), theirs.body)));
     }
     this.changed();
-    return missing;
+    const name = sentCover(saved.props);
+    const missing = changed && name && !(await this.app.vault.adapter.exists(`${this.covers}/${name}`)) ? name : null;
+    return { saved, changed, missing };
+  }
+
+  private localProps(props: BookRecord): Props {
+    const name = sentCover(props.props);
+    return name ? { ...props.props, cover: coverLink(`${this.covers}/${name}`) } : props.props;
+  }
+
+  /** Whether a note is still there but can't be recognised, for example because its properties have a typing mistake. */
+  unreadable(file: TFile): boolean {
+    return this.app.vault.getFileByPath(file.path) === file && this.owns(file) && !bookId(this.props(file));
   }
 
   async trash(id: string): Promise<void> {
@@ -328,7 +436,13 @@ export class Library {
   }
 }
 
+/** An image, or the web address of one. */
+export type Picture = ArrayBuffer | string;
+
 const coverLink = (path: string) => `[[${path}]]`;
+const shortName = (title: string) => safeName(title).slice(0, 60).trim();
+const sentCover = (props: Props): string | null =>
+  typeof props.cover === "string" && props.cover.startsWith(COVER) ? coverName(props.cover.slice(COVER.length)) : null;
 
 /** Only a plain image file name, never a path. */
 export const coverName = (s: unknown): string | null =>
@@ -345,54 +459,57 @@ export function imageType(data: ArrayBuffer): "jpg" | "png" | "webp" | "gif" | n
   return text.startsWith("GIF8") ? "gif" : null;
 }
 
-const baseFile = (folder: string): string => `filters:
-  and:
-    - file.inFolder(${JSON.stringify(folder)})
-    - note.type == "book"
-formulas:
-  read: if(pages, (progress / pages * 100).round() + "%", "")
-properties:
-  file.name:
-    displayName: Book
-  formula.read:
-    displayName: Read
-views:
-  - type: raf-shelf
-    name: Shelf
+const shelf = (kind: Kind) => `  - type: raf-shelf
+    name: ${KIND[kind].many}
+    filters:
+      and:
+        - note.type == "${kind}"
     groupBy:
       property: note.status
       direction: ASC
     sort:
       - property: note.added
         direction: DESC
-  - type: table
+`;
+
+const baseFile = (folder: string): string => `filters:
+  and:
+    - file.inFolder(${JSON.stringify(folder)})
+    - or:
+        - note.type == "book"
+        - note.type == "movie"
+        - note.type == "music"
+formulas:
+  by: '[note.authors, note.directors, note.artists].flat().filter(value).join(", ")'
+  read: if(pages, (progress / pages * 100).round() + "%", "")
+properties:
+  file.name:
+    displayName: Title
+  formula.by:
+    displayName: By
+  formula.read:
+    displayName: Read
+views:
+  - type: raf-shelf
+    name: Shelf
+    groupBy:
+      property: note.type
+      direction: ASC
+    sort:
+      - property: note.added
+        direction: DESC
+${shelf("book")}${shelf("movie")}${shelf("music")}  - type: table
     name: Everything
     order:
       - file.name
-      - note.authors
+      - formula.by
+      - note.type
       - note.status
       - formula.read
       - note.rating
       - note.year
-      - note.pages
-      - note.publisher
-      - note.language
+      - note.format
     sort:
       - property: note.title
         direction: ASC
-  - type: cards
-    name: Finished
-    filters:
-      and:
-        - note.status == "finished"
-    image: note.cover
-    imageAspectRatio: 1.5
-    order:
-      - file.name
-      - note.authors
-      - note.rating
-      - note.finished
-    sort:
-      - property: note.finished
-        direction: DESC
 `;

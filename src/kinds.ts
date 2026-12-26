@@ -1,0 +1,95 @@
+export const KINDS = ["book", "movie", "music"] as const;
+export type Kind = (typeof KINDS)[number];
+
+interface KindInfo {
+  one: string;
+  many: string;
+  icon: string;
+  /** Properties that are called something else for each kind. */
+  creator: string;
+  maker: string;
+  creatorLabel: string;
+  makerLabel: string;
+  statuses: readonly string[];
+  /** The status that sets `started`, and the one that sets `finished`. */
+  doing?: string;
+  done?: string;
+  formats: readonly string[];
+}
+
+export const KIND: Record<Kind, KindInfo> = {
+  book: {
+    one: "Book", many: "Books", icon: "book", creator: "authors", maker: "publisher", creatorLabel: "Author", makerLabel: "Publisher",
+    statuses: ["to read", "reading", "finished", "dropped"], doing: "reading", done: "finished", formats: ["Paperback", "Hardcover", "E-book"],
+  },
+  movie: {
+    one: "Movie", many: "Movies", icon: "clapperboard", creator: "directors", maker: "studio", creatorLabel: "Director", makerLabel: "Studio",
+    statuses: ["to watch", "watching", "watched", "dropped"], doing: "watching", done: "watched", formats: ["DVD", "Blu-ray", "4K UHD"],
+  },
+  music: {
+    one: "Album", many: "Music", icon: "disc-3", creator: "artists", maker: "label", creatorLabel: "Artist", makerLabel: "Label",
+    statuses: ["to listen", "listened"], done: "listened", formats: ["CD", "Vinyl", "Cassette"],
+  },
+};
+
+/** What someone is busy with comes first, then what is waiting, then what is done. */
+const life = (status: string): number => {
+  const all = KINDS.map((k) => KIND[k]);
+  if (all.some((k) => k.doing === status)) return 0;
+  if (all.some((k) => k.done === status)) return 2;
+  return status === "dropped" ? 3 : all.some((k) => k.statuses.includes(status)) ? 1 : 4;
+};
+export const byLife = (a: string, b: string): number => life(a) - life(b);
+
+export const toKind = (x: unknown): Kind | null => KINDS.find((k) => k === x) ?? null;
+
+// "2CD", "2 CDs", "2 discs" and "(2 CD)", but not "Adele 25 CD".
+const COUNT = /\b(\d{1,2})[x-]?(?:cd|dvd|lp)s?\b|\b(\d{1,2})\s*(?:x\s*)?(?:cds|dvds|lps)\b|\b(\d{1,2}|two|three|four|five|six)[\s-]*(?:dis[ck]s?|plak)\b|[([]\s*(\d{1,2})\s*(?:x\s*)?(?:cd|dvd|lp)\b/i;
+const WORDS = ["two", "three", "four", "five", "six"];
+const SPECIAL = "special|collector['’]?s|limited|anniversary|deluxe|extended|ultimate|criterion";
+// Words like "ultimate" are often part of a name, so they need "edition" or brackets of their own.
+const EDITION = new RegExp(
+  `(?:\\d+(?:th|st|nd|rd) )?\\b(?:${SPECIAL})(?: (?:${SPECIAL}))? (?:edition|collection|version|cut)\\b|(?<=[([])(?:${SPECIAL})(?=[)\\]])|\\bsteelbook\\b|\\bbox ?set\\b|\\bdirector['’]?s cut\\b` +
+    "|özel (?:baskı|edisyon|versiyon)|koleksiyon\\S* (?:baskı|edisyon)\\S*|kutulu(?: set)?",
+  "i"
+);
+
+/** What a shop's product name says about the packaging: "Dune (2-Disc Special Edition) [Blu-ray]". */
+export function packaging(text: string): { format?: string; discs?: number; edition?: string } {
+  const format = [
+    [/\b4k\b|\buhd\b|ultra hd/i, "4K UHD"], [/blu-?ray/i, "Blu-ray"], [/(?:\b|\d)dvds?\b/i, "DVD"],
+    [/\bvinyl\b|\bplak\b|(?:\b|\d)lps?\b/i, "Vinyl"], [/\bcassette\b|\bkaset\b/i, "Cassette"], [/(?:\b|\d)cds?\b/i, "CD"],
+  ].find(([re]) => (re as RegExp).test(text))?.[1] as string | undefined;
+  const n = (text.match(COUNT) ?? []).slice(1).find(Boolean)?.toLowerCase();
+  const discs = (n && WORDS.includes(n) ? WORDS.indexOf(n) + 2 : Number(n)) || undefined;
+  const edition = text.match(EDITION)?.[0];
+  return { format, discs, edition };
+}
+
+const FORMAT = "4k|uhd|ultra hd|blu-?ray|\\d*[x-]?(?:cd|dvd|lp)s?|vinyl|plak|kaset|cassette";
+const PACKED = new RegExp(`\\b(?:${FORMAT}|digital|widescreen|full ?screen|region|new|sealed|dis[ck]s?|edition|version|remaster(?:ed)?|import|${SPECIAL}|steelbook|box ?set|(?:19|20)\\d\\d)\\b|baskı|edisyon`, "i");
+
+/** The film or album's own name, without what the shop added. */
+export function bareTitle(text: string): string {
+  const bare = text
+    // "(500) Days of Summer" keeps its brackets.
+    .replace(/\([^()]*\)|\[[^[\]]*\]/g, (m) => (PACKED.test(m) ? " " : m))
+    .replace(EDITION, " ")
+    .replace(new RegExp(`\\b(?:${FORMAT})\\s+(?:brand )?new\\b|\\b(?:brand )?new sealed\\b`, "gi"), " ")
+    .replace(new RegExp(`\\b(?:${FORMAT}|digital (?:copy|code)|widescreen|full ?screen|region \\d|sealed)\\b`, "gi"), " ")
+    .replace(/\s*[-–:,+/&|]\s*(?=[-–:,+/&|]|\s*$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return bare || text.trim();
+}
+
+const BIG = /special|collector|limited|anniversary|deluxe|extended|ultimate|steelbook|\bbox|\bset\b|özel|koleksiyon|kutulu/i;
+
+/** Whether it comes in a bigger case. The `big` property decides if the user set it. */
+export function isBig(p: { type?: unknown; big?: unknown; discs?: unknown; edition?: unknown; format?: unknown }): boolean {
+  if (typeof p.big === "boolean") return p.big;
+  const discs = Number(p.discs) || 1;
+  if (p.type === "movie") return discs >= 3 || BIG.test(String(p.edition ?? ""));
+  if (p.type === "music") return p.format !== "Vinyl" && (discs >= 2 || BIG.test(String(p.edition ?? "")));
+  return false;
+}
