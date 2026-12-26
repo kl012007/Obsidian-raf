@@ -95,7 +95,8 @@ Turn it on under Settings → Raf → Experimental. Tapping something on the she
 ## Tested so far
 
 - Tested with up to three desktop Obsidian instances, some in mobile mode, on a simulated network. **Not yet tested on physical phones.**
-{{TESTED}}
+- Tested against the real services: D&R, Open Library, Inventaire, Apple, Deezer and MusicBrainz.
+- **Not tested against the real services yet:** Kitapyurdu, Google Books without a key, Wikidata and UPCitemdb refused the test server, and Hardcover and TMDB need a key.
 
 ## Important Notice
 
