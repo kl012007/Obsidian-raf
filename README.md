@@ -15,9 +15,9 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 
 Needs Obsidian 1.11.4 or newer.
 
-**With BRAT (easiest, and works on iPhone):** install the BRAT community plugin, choose **Add beta plugin**, enter `kl012007/obsidian-raf`, then turn on **Raf** under Settings → Community plugins.
+**With BRAT (easiest, and works on iPhone):** install the BRAT community plugin, choose **Add beta plugin**, enter `kl012007/Obsidian-raf`, then turn on **Raf** under Settings → Community plugins.
 
-**By hand:** download the files from the [latest release](https://github.com/kl012007/obsidian-raf/releases/latest). Copy `main.js`, `manifest.json` and `styles.css` into `<your vault>/.obsidian/plugins/raf/`, restart Obsidian, then turn on **Raf** under Settings → Community plugins.
+**By hand:** download the files from the [latest release](https://github.com/kl012007/Obsidian-raf/releases/latest). Copy `main.js`, `manifest.json` and `styles.css` into `<your vault>/.obsidian/plugins/raf/`, restart Obsidian, then turn on **Raf** under Settings → Community plugins.
 
 ## Add something
 
