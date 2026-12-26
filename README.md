@@ -4,7 +4,7 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 
 ![The shelf](docs/shelf.png)
 
-- **Barcode scanner** in Obsidian, with a switch to ignore QR codes.
+- **Barcode scanner** in Obsidian, for barcodes on a background of any colour. A switch ignores QR codes.
 - **A shelf** with books, DVD, Blu-ray and 4K cases, CDs, vinyl and cassettes. Special editions and albums with several discs come in a bigger case.
 - **Every item is a note**, made from a template that you can change. The shelf is a view for Obsidian's own Bases, so you can filter, sort and group it, or show it as a table.
 - **Many sources at once.** You decide which one ranks higher.

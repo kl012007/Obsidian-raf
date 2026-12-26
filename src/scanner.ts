@@ -1,6 +1,6 @@
 import { EventRef, Modal, Notice, Platform, Setting, setIcon } from "obsidian";
 import { findIsbn, toCode, toEan13, toIsbn13, withCode } from "./book";
-import { decode, decodePhoto, grab } from "./decode";
+import { decodePhoto, grab, LiveReader } from "./decode";
 import { LabelEditor } from "./label-editor";
 import type RafPlugin from "./main";
 import type { AddResult } from "./library";
@@ -140,9 +140,10 @@ export class ScanModal extends Modal {
     }
     this.say("Point the camera at the barcode on the back.");
     const ctx = createEl("canvas").getContext("2d", { willReadFrequently: true });
+    const reader = new LiveReader();
     while (!this.done && this.stream && ctx) {
       if (video.videoWidth) {
-        const codes = await decode(grab(ctx, video, video.videoWidth, video.videoHeight, 1280), this.plugin.settings.onlyBarcodes).catch((e) => {
+        const codes = await reader.read(grab(ctx, video, video.videoWidth, video.videoHeight, 1280), this.plugin.settings.onlyBarcodes).catch((e) => {
           console.error("Raf: the barcode reader failed", e);
           return [];
         });
