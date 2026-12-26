@@ -16,9 +16,11 @@ export interface BookData {
   /** Remote image address. */
   cover?: string;
   url?: string;
+  /** Every source's cover in rank order, for when the first one turns out to be broken. */
+  covers?: string[];
 }
 
-export type BookField = Exclude<keyof BookData, "source">;
+export type BookField = Exclude<keyof BookData, "source" | "covers">;
 
 export const FIELDS: BookField[] = [
   "title", "subtitle", "originalTitle", "authors", "translators", "publisher", "year",
@@ -163,6 +165,8 @@ export function mergeBooks(books: BookData[]): MergedBook {
     Object.assign(book, { [field]: hit[field] });
     from[field] = hit.source;
   }
+  const covers = [...new Set(books.flatMap((b) => b.covers ?? b.cover ?? []))];
+  if (covers.length > 1) book.covers = covers;
   return { book, from };
 }
 
