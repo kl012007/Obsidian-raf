@@ -150,10 +150,7 @@ export class ScanModal extends Modal {
     this.frame.addClass("is-hit");
     window.setTimeout(() => this.frame.removeClass("is-hit"), 500);
     const keep = this.plugin.settings.keepScanning;
-    if (!keep) {
-      this.stream?.getTracks().forEach((t) => t.stop());
-    }
-    this.say(keep ? "Got it. Next book…" : "Got it.");
+    this.say(keep || this.plugin.sync.sendsScans ? "Got it. Next book…" : "Got it.");
 
     const row = createDiv("raf-scan-result is-busy");
     this.results.prepend(row);

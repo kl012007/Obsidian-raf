@@ -27,7 +27,7 @@
 }
 .raf-section {
   /* The chosen size, unless that would leave a phone with fewer than three books in a row. */
-  --raf-size: min(var(--raf-chosen, 150px), 43.4cqw);
+  --raf-size: min(var(--raf-chosen, 150px), 41cqw);
   --raf-gap: calc(var(--raf-size) * 0.14);
   --raf-air: calc(var(--raf-size) * 0.2);
   margin-top: var(--size-4-6);

@@ -13,6 +13,7 @@ export default class RafPlugin extends Plugin {
   settings!: RafSettings;
   library!: Library;
   sync!: Sync;
+  private scanner: ScanModal | null = null;
 
   async onload(): Promise<void> {
     this.settings = readSettings(await this.loadData());
@@ -71,6 +72,7 @@ export default class RafPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.scanner?.close();
     this.sync.flush();
     this.sync.detach();
   }
@@ -123,8 +125,11 @@ export default class RafPlugin extends Plugin {
     await this.app.workspace.getLeaf(where).openFile(file, { state: { mode: "preview" } });
   }
 
+  /** Only one at a time: the camera can't be shared. */
   openScanner(): void {
-    new ScanModal(this).open();
+    this.scanner?.close();
+    this.scanner = new ScanModal(this);
+    this.scanner.open();
   }
 
   openSearch(query = "", isbn?: string): void {
