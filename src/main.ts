@@ -88,7 +88,7 @@ export default class RafPlugin extends Plugin {
     this.addCommand({ id: "sync", name: "Sync now", callback: () => this.syncNow() });
     this.addBookCommand("refresh", "Fill in this note's missing details", (file) => void this.refresh(file));
     this.addBookCommand("edit", "Edit this note's details and cover", (file) => this.openForm(file));
-    this.addBookCommand("purchase", "Price, date and bill of this note", (file) => this.openPurchases(file));
+    this.addBookCommand("purchase", "Tags, price and bill of each copy", (file) => this.openPurchases(file));
     this.addBookCommand("files", "Link files to this note", (file) => this.openFiles(file));
     this.addBookCommand("template", "Add a template to this note", (file) =>
       new TemplateModal(this, (name) => void this.libraryOf(file).useTemplate(file, name), this.libraryOf(file)).open()

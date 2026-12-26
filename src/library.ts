@@ -303,13 +303,14 @@ export class Library {
   }
 
   /** Counts another copy, or one less. Returns how many there are. */
-  async addCopy(file: TFile, by = 1, labels: Label[] = []): Promise<number> {
+  async addCopy(file: TFile, by = 1, labels: Label[] = [], difference: string[] = []): Promise<number> {
     let n = 1;
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
       if (by < 0) n = removeCopy(fm, slotsOf(fm));
       else {
         n = slotsOf(fm) + by;
         fm.copies = n;
+        if (difference.length) fm[keyFor("difference", n)] = difference;
       }
       // It may stand somewhere else than the first one, so both places are kept.
       for (const [k, v] of Object.entries(labelProps(labels))) {
@@ -329,8 +330,8 @@ export class Library {
   /** Writes what was paid for each copy, and how many there are. */
   async savePurchases(file: TFile, all: (Purchase & { photo?: ArrayBuffer })[]): Promise<void> {
     const ready: Purchase[] = [];
-    for (const { price, currency, bought, bill, photo } of all) {
-      ready.push({ price, currency, bought, bill: photo ? link(await this.writePicture(this.bills, `${shortName(this.title(file))} ${crypto.randomUUID().slice(0, 8)}.jpg`, photo)) : bill });
+    for (const { price, currency, bought, bill, difference, photo } of all) {
+      ready.push({ price, currency, bought, difference, bill: photo ? link(await this.writePicture(this.bills, `${shortName(this.title(file))} ${crypto.randomUUID().slice(0, 8)}.jpg`, photo)) : bill });
     }
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => writePurchases(fm, ready));
   }

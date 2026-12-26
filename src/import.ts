@@ -49,7 +49,7 @@ export const TARGETS: Record<string, string> = {
   title: "Title", subtitle: "Subtitle", originalTitle: "Original title", creator: "Author, director or artist", moreCreators: "More authors", translators: "Translator", cast: "Cast",
   maker: "Publisher, studio or label", year: "Year", pages: "Pages", minutes: "Minutes", format: "Format", discs: "Discs", edition: "Edition", code: "ISBN or barcode", language: "Language",
   genres: "Genres", type: "Type", status: "Status", shelves: "Shelves or tags", rating: "Rating", progress: "Progress", started: "Started", finished: "Finished", added: "Added",
-  description: "Description", review: "Review", notes: "Notes", body: "Text of the note", cover: "Cover", url: "Link", big: "Bigger case", copies: "Copies", price: "Price", currency: "Currency", bought: "Date bought", bookId: "Raf ID",
+  description: "Description", review: "Review", notes: "Notes", body: "Text of the note", cover: "Cover", url: "Link", big: "Bigger case", copies: "Copies", price: "Price", currency: "Currency", bought: "Date bought", difference: "Tags of the copy", bookId: "Raf ID",
 };
 
 /** Names of columns, in English and Turkish, without accents and signs. */
@@ -91,6 +91,7 @@ const NAMES: Record<string, string> = Object.fromEntries(
     price: "price|purchase price|price paid|paid|cost|fiyat|fiyati|alis fiyati|satin alma fiyati|ucret|ucreti|tutar",
     currency: "currency|para birimi",
     bought: "bought|date bought|purchase date|purchased|date purchased|original purchase date|acquired|date acquired|alis tarihi|alinma tarihi|satin alma tarihi",
+    difference: "difference|tags of copy 1|copy tags|kopya etiketleri",
     bookId: "raf id|bookid",
   }).flatMap(([field, list]) => list.split("|").map((name) => [name, field]))
 );
@@ -387,6 +388,7 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
       put("currency", codeOfCurrency(get("currency")) ?? paid.currency);
     }
 
+    put("difference", list("difference"));
     put("rating", rating(get("rating")));
     put("progress", number("progress"));
     for (const f of ["started", "finished", "added", "bought"]) put(f, day[f](get(f)));

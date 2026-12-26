@@ -205,6 +205,11 @@ export class HubView extends ItemView {
             this.plugin.sync.trigger("change");
           });
         });
+      } else if (s.copies) {
+        row.createEl("button", { text: "Tag copy", attr: { "aria-label": "Say what sets this copy apart" } }).addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.plugin.openPurchases(file);
+        });
       }
     }
     return row;

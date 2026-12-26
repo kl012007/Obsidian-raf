@@ -1,7 +1,8 @@
+import { fold } from "./book";
 import { copiesOf } from "./kinds";
 import type { Props } from "./sync-core";
 
-/** What was paid for one copy. The first copy has `price`, the second `price 2`, so that every table can show them. */
+/** What was paid for one copy, and what sets it apart from the others. The first copy has `price`, the second `price 2`, so that every table can show them. */
 export interface Purchase {
   price?: number;
   currency?: string;
@@ -9,11 +10,13 @@ export interface Purchase {
   bought?: string;
   /** Link to a photo of the bill. */
   bill?: string;
+  /** Tags such as "Signed" or "Paperback". */
+  difference?: string[];
 }
 
-const FIELDS = ["price", "currency", "bought", "bill"] as const;
+const FIELDS = ["price", "currency", "bought", "bill", "difference"] as const;
 type Field = (typeof FIELDS)[number];
-const KEY = /^(price|currency|bought|bill)(?: ([2-9]|[1-9]\d{1,2}))?$/;
+const KEY = /^(price|currency|bought|bill|difference)(?: ([2-9]|[1-9]\d{1,2}))?$/;
 
 export const keyFor = (field: Field, copy: number): string => (copy > 1 ? `${field} ${copy}` : field);
 export function parseKey(key: string): { field: Field; copy: number } | null {
@@ -29,14 +32,21 @@ export function readPurchase(props: Props, copy: number): Purchase {
   const currency = codeOfCurrency(get("currency")) ?? money?.currency;
   const bought = String(get("bought") ?? "").match(/^\d{4}-\d\d-\d\d/)?.[0];
   const bill = get("bill");
+  const difference = readTags(props[keyFor("difference", copy)]);
   return {
     ...(money ? { price: money.price, ...(currency ? { currency } : {}) } : {}),
     ...(bought ? { bought } : {}),
     ...(typeof bill === "string" && bill ? { bill } : {}),
+    ...(difference.length ? { difference } : {}),
   };
 }
 
-export const isBlank = (p: Purchase): boolean => p.price === undefined && !p.bought && !p.bill;
+/** From a list, or from text with commas. Each one once. */
+export const readTags = (v: unknown): string[] =>
+  [v].flat().filter((x) => typeof x === "string" || typeof x === "number").flatMap((x) => String(x).split(",")).map((t) => t.trim())
+    .filter((t, i, all) => t && all.findIndex((o) => fold(o) === fold(t)) === i);
+
+export const isBlank = (p: Purchase): boolean => p.price === undefined && !p.bought && !p.bill && !p.difference?.length;
 
 /** How many copies there are, or that something is known about. */
 export const slotsOf = (props: Props): number => Math.max(copiesOf(props), ...Object.keys(props).map((k) => parseKey(k)?.copy ?? 1));
@@ -45,7 +55,7 @@ export const slotsOf = (props: Props): number => Math.max(copiesOf(props), ...Ob
 export function writePurchases(props: Props, all: Purchase[]): void {
   for (const k of Object.keys(props)) if (parseKey(k)) delete props[k];
   all.forEach((p, i) => {
-    for (const f of FIELDS) if (p[f] !== undefined && p[f] !== "" && (f !== "currency" || p.price !== undefined)) props[keyFor(f, i + 1)] = p[f];
+    for (const f of FIELDS) if (p[f] !== undefined && p[f] !== "" && (f !== "difference" || p.difference?.length) && (f !== "currency" || p.price !== undefined)) props[keyFor(f, i + 1)] = p[f];
   });
   if (all.length > 1) props.copies = all.length;
   else delete props.copies;

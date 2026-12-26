@@ -105,7 +105,12 @@ export class ScanModal extends Modal {
       .addText((t) => {
         t.setPlaceholder("Or type the number").onChange((v) => (typed = v));
         t.inputEl.inputMode = "numeric";
-        t.inputEl.addEventListener("keydown", (e) => e.key === "Enter" && submit());
+        t.inputEl.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          // Or the same key press also reaches the first button of the window that opens next.
+          e.preventDefault();
+          submit();
+        });
       })
       .addButton((b) => b.setButtonText("Add").onClick(submit));
 
@@ -237,6 +242,14 @@ export class ScanModal extends Modal {
     if (result.state === "exists") {
       const more = row.createEl("button", { text: result.copies ? "Not another copy" : "Add another copy" });
       if (result.copies && !file) more.remove();
+      if (result.copies && file) {
+        const tag = row.createEl("button", { text: "Tag this copy" });
+        more.addEventListener("click", () => tag.remove());
+        tag.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.plugin.openPurchases(file);
+        });
+      }
       more.addEventListener("click", (e) => {
         e.stopPropagation();
         more.remove();

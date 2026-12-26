@@ -158,7 +158,7 @@ const number = (s: string): number => (s.trim() ? Number(s.trim().replace(",", "
 const ORDER = [
   NOTE, "type", "title", "subtitle", "originalTitle", "authors", "directors", "creators", "artists", "translators", "cast", "series", "volume", "publisher", "studio", "network", "label", "year",
   "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "pages", "minutes",
-  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "status", "rating", "progress", "progressIn", "owned", "started", "finished", "added", "copies", "price", "currency", "bought", "bill", "files", "cover", "url",
+  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "status", "rating", "progress", "progressIn", "owned", "started", "finished", "added", "copies", "price", "currency", "bought", "bill", "difference", "files", "cover", "url",
 ];
 
 /** Every property that is used by at least one of them, in a sensible order. */
@@ -166,7 +166,7 @@ export function columnsOf(entries: Entry[]): string[] {
   const found = new Set<string>([NOTE]);
   for (const e of entries) for (const [k, v] of Object.entries(e.props)) if (v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)) found.add(k);
   const more = [...found].flatMap((k) => (ORDER.includes(k) ? [] : (parseKey(k) ?? []))).sort((a, b) => a.copy - b.copy || ORDER.indexOf(a.field) - ORDER.indexOf(b.field)).map((x) => keyFor(x.field, x.copy));
-  const known = ORDER.flatMap((k) => [...(found.has(k) ? [k] : []), ...(k === "bill" ? more : [])]);
+  const known = ORDER.flatMap((k) => [...(found.has(k) ? [k] : []), ...(k === "difference" ? more : [])]);
   const last = ["big", "bookId"].filter((k) => found.has(k));
   return [...known, ...[...found].filter((k) => !ORDER.includes(k) && !more.includes(k) && !last.includes(k)).sort(), ...last, TEXT];
 }
@@ -174,7 +174,7 @@ export function columnsOf(entries: Entry[]): string[] {
 /** Without a choice, everything except the text of the notes and what only Raf needs. */
 export const usualColumns = (all: string[]): string[] => all.filter((c) => ![TEXT, NOTE, "big", "bookId"].includes(c));
 
-const LABELS: Record<string, string> = { [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", episodesPerSeason: "Episodes per season", progressIn: "Progress in" };
+const LABELS: Record<string, string> = { [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", difference: "Tags of copy 1", episodesPerSeason: "Episodes per season", progressIn: "Progress in" };
 export function columnLabel(id: string): string {
   if (LABELS[id]) return LABELS[id];
   const words = id.replace(/(\p{Ll})(\p{Lu})/gu, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);

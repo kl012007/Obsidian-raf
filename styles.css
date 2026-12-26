@@ -1185,7 +1185,7 @@ div.raf-search-hit.is-loading {
 .raf-paid-edit span, .raf-paid-bill span { display: flex; }
 .raf-paid-edit svg, .raf-paid-bill svg { width: 14px; height: 14px; }
 .raf-paid-list { display: flex; flex-direction: column; gap: 2px; font-size: var(--font-ui-small); }
-.raf-paid { display: flex; align-items: center; gap: var(--size-4-2); min-height: 26px; }
+.raf-paid { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); min-height: 26px; }
 .raf-paid-copy { color: var(--text-muted); }
 .raf-purchase-copy { padding-bottom: var(--size-4-3); }
 .raf-purchase-head { display: flex; align-items: center; justify-content: space-between; min-height: 34px; font-weight: var(--font-semibold); }
@@ -1209,3 +1209,20 @@ div.raf-search-hit.is-loading {
 .raf-owned-chips button[aria-pressed="true"] { border-color: var(--interactive-accent); background: var(--interactive-accent); color: var(--text-on-accent); }
 .raf-sources summary { cursor: pointer; }
 .raf-sources-names { letter-spacing: normal; text-transform: none; margin-inline-start: var(--size-4-2); color: var(--text-faint); font-weight: normal; }
+
+.raf-card-count .raf-tag { min-width: 0; text-align: center; }
+.raf-card-count { display: flex; align-items: center; gap: 2px; }
+.raf-card-count button.clickable-icon { padding: 4px; }
+
+/* What sets a copy apart */
+.raf-copy-tags { display: flex; flex-direction: column; gap: var(--size-4-2); width: 100%; }
+.raf-copy-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Obsidian makes buttons in settings as wide as a phone. */
+.modal .setting-item-control .raf-copy-chips button:not(.clickable-icon, .stepper-button) { width: auto; }
+.raf-copy-tags .raf-copy-chips button { flex: none; height: 30px; padding: 0 10px; border: 1px solid var(--background-modifier-border); border-radius: 15px; background: none; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.raf-copy-tags .raf-copy-chips button[aria-pressed="true"] { border-color: var(--interactive-accent); background: var(--interactive-accent); color: var(--text-on-accent); }
+.raf-copy-tags .raf-copy-own button { flex: none; width: auto; }
+.raf-copy-own { display: flex; align-items: center; gap: var(--size-4-1); }
+.raf-copy-own input { flex: 1; min-width: 0; }
+.setting-item.raf-copy-setting { flex-direction: column; align-items: stretch; gap: var(--size-4-2); }
+.modal.raf-find > .modal-content > .raf-copy-tags { padding: var(--size-4-2) 0; }

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { differences, suggestTags } from "../src/copy-tags";
+import { find, toDoc } from "../src/find";
 import { columnsOf } from "../src/export";
 import { openFile, toItems } from "../src/import";
 import { money, parseMoney, readPurchase, removeCopy, slotsOf, totals, writePurchases } from "../src/purchase";
@@ -52,6 +54,33 @@ describe("copies", () => {
   });
 });
 
+describe("tags of a copy", () => {
+  it("are read from lists and text, and move with their copy", () => {
+    expect(readPurchase({ "difference 2": ["Signed", "signed", " ", 1] }, 2)).toEqual({ difference: ["Signed", "1"] });
+    expect(readPurchase({ difference: "Signed, Gift" }, 1)).toEqual({ difference: ["Signed", "Gift"] });
+    const p: Record<string, unknown> = { copies: 2, difference: ["Signed"], "difference 2": ["Gift"] };
+    expect(differences(p)).toEqual(["Copy 1: Signed", "Copy 2: Gift"]);
+    removeCopy(p, 1);
+    expect(p).toEqual({ difference: ["Gift"] });
+    expect(differences(p)).toEqual(["Gift"]);
+    writePurchases(p, [{ difference: [] }]);
+    expect(p).toEqual({});
+  });
+  it("suggest what was used before", () => {
+    const e = (props: object) => ({ path: "", name: "T", kind: "book" as const, props: { title: "T", ...props } });
+    expect(suggestTags([e({ difference: ["Çok eski"] }), e({ "difference 2": ["gift", "Çok eski"] })], "book").slice(0, 4)).toEqual(["Çok eski", "gift", "Signed", "First edition"]);
+  });
+  it("are found, and survive export and import", () => {
+    const entry = { path: "", name: "T", kind: "book" as const, props: { title: "Dune", copies: 2, difference: ["Signed"], "difference 2": ["First edition"] } };
+    const found = (q: string) => find([toDoc(entry)], q).length;
+    expect([found("tag:signed"), found("etiket:first"), found("dune signed"), found("tag:gift")]).toEqual([1, 1, 1, 0]);
+    expect(columnsOf([entry]).filter((c) => c.startsWith("diff"))).toEqual(["difference", "difference 2"]);
+    const { sheets } = openFile("a.csv", new TextEncoder().encode('Title,Copies,Tags of copy 1,Difference 2\nDune,2,"Signed, Gift","First edition"\n'));
+    const { props } = toItems(sheets[0], null).items[0];
+    expect([readPurchase(props, 1).difference, readPurchase(props, 2).difference]).toEqual([["Signed", "Gift"], ["First edition"]]);
+  });
+});
+
 describe("bills", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
@@ -100,5 +129,8 @@ describe("bills", () => {
     expect(await run(d.library.addCopy(file, -1))).toBe(1);
     await wait();
     expect(d.library.props(file)).not.toHaveProperty("price 2");
+    await run(d.library.addCopy(file, 1, [], ["Signed"]));
+    await wait();
+    expect(d.library.props(file)).toMatchObject({ copies: 2, "difference 2": ["Signed"] });
   });
 });

@@ -89,8 +89,9 @@ export class BookCard extends MarkdownRenderChild {
     if (this.show.includes("copies")) {
       const n = Math.max(copiesOf(p), slotsOf(p));
       const row = main.createDiv("raf-card-copies");
+      const count = row.createDiv("raf-card-count");
       const button = (icon: string, label: string, by: 1 | -1) => {
-        const b = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+        const b = count.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
         setIcon(b, icon);
         b.disabled = n + by < 1;
         b.addEventListener("click", () => {
@@ -100,11 +101,11 @@ export class BookCard extends MarkdownRenderChild {
         });
       };
       button("minus", "One copy less", -1);
-      row.createSpan({ cls: n > 1 ? "raf-tag is-double" : "raf-card-facts", text: n > 1 ? `Duplicate: ${n} copies` : "1 copy" });
+      count.createSpan({ cls: n > 1 ? "raf-tag is-double" : "raf-card-facts", text: n > 1 ? `Duplicate: ${n} copies` : "1 copy" });
       button("plus", "Add another copy", 1);
       const buy = row.createEl("button", { cls: "raf-paid-edit" });
       setIcon(buy.createSpan(), "receipt");
-      buy.createSpan({ text: Array.from({ length: n }, (_, c) => readPurchase(p, c + 1)).every(isBlank) ? "Add price and bill" : "Price and bill" });
+      buy.createSpan({ text: Array.from({ length: n }, (_, c) => readPurchase(p, c + 1)).every(isBlank) ? "Add tags, price or bill" : "Tags, price and bill" });
       buy.addEventListener("click", () => this.plugin.openPurchases(this.file));
       if (Object.keys(p).some((k) => parseKey(k))) drawPurchases(main.createDiv("raf-paid-list"), this.plugin, this.file, p);
     }

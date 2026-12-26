@@ -3,6 +3,7 @@ import { fold, toCode } from "./book";
 import type { Entry } from "./export";
 import { Doc, Duplicate, duplicates, find, toDoc } from "./find";
 import { draw, itemOf } from "./item";
+import { differences, suggestTags, tagPicker } from "./copy-tags";
 import { copiesOf, Kind, KIND, KINDS } from "./kinds";
 import type { Library } from "./library";
 import { libraryPicker } from "./library-modal";
@@ -161,7 +162,7 @@ export class FindModal extends Modal {
     const copies = copiesOf(entry.props);
     if (copies > 1) tags.createSpan({ cls: "raf-tag is-double", text: `Duplicate: ${copies} copies` });
     if (doubles.some((d) => d.entries.length > 1)) tags.createSpan({ cls: "raf-tag is-double", text: "Duplicate: in several notes" });
-    for (const t of [item.status, placeOf(entry.props), code]) if (t) tags.createSpan({ cls: "raf-tag", text: t });
+    for (const t of [...differences(entry.props), item.status, placeOf(entry.props), code]) if (t) tags.createSpan({ cls: "raf-tag", text: t });
     row.addEventListener("click", (e) => {
       this.close();
       void this.plugin.openBook(file, Keymap.isModEvent(e));
@@ -186,13 +187,17 @@ export class DuplicateModal extends Modal {
     draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1 });
     const text = row.createDiv("raf-search-text");
     text.createDiv({ cls: "raf-search-title", text: item.title });
-    for (const t of [[item.by, item.facts].filter(Boolean).join(" · "), placeOf(props), copies > 1 ? "" : "1 copy"]) if (t) text.createDiv({ cls: "raf-search-meta", text: t });
+    for (const t of [[item.by, item.facts].filter(Boolean).join(" · "), placeOf(props), copies > 1 ? "" : "1 copy", ...differences(props)]) if (t) text.createDiv({ cls: "raf-search-meta", text: t });
+    this.contentEl.createDiv({ cls: "raf-search-meta", text: "If this is another copy, what sets it apart?" });
+    const tags: string[] = [];
+    const picker = tagPicker(this.contentEl, tags, suggestTags(library.entries(), item.kind), "Tag for the new copy");
     const foot = new Setting(this.contentEl);
     foot.settingEl.addClass("raf-export-done");
     foot.addButton((b) =>
       b.setButtonText("Add another copy").onClick(async () => {
+        picker.finish();
         this.close();
-        new Notice(`${item.title}: now ${await library.addCopy(this.file)} copies`);
+        new Notice(`${item.title}: now ${await library.addCopy(this.file, 1, [], tags)} copies`);
         await this.plugin.openBook(this.file);
       })
     );

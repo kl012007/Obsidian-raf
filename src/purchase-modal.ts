@@ -1,7 +1,9 @@
 import { getLanguage, Modal, Notice, Platform, setIcon, Setting, TFile } from "obsidian";
+import { suggestTags, tagPicker } from "./copy-tags";
 import { shrink } from "./decode";
+import { toKind } from "./kinds";
 import type RafPlugin from "./main";
-import { codeOfCurrency, day, keyFor, money, parseMoney, Purchase, readPurchase, slotsOf, totals } from "./purchase";
+import { codeOfCurrency, day, isBlank, keyFor, money, parseMoney, Purchase, readPurchase, slotsOf, totals } from "./purchase";
 import type { Props } from "./sync-core";
 
 const CURRENCIES = ["TRY", "EUR", "USD", "GBP", "JPY", "CHF", "CAD", "AUD", "AZN", "RUB"];
@@ -14,16 +16,20 @@ export interface CopyDraft extends Purchase {
   shown: string | null;
 }
 
-/** The price, date and bill of each copy. */
+/** The tags, price, date and bill of each copy. */
 export class PurchaseModal extends Modal {
   private drafts: CopyDraft[];
   private title: string;
+  private suggested: string[];
+  /** Takes over tags that were typed, but not added yet. */
+  private pickers: { finish(): void }[] = [];
 
   constructor(private plugin: RafPlugin, private file: TFile) {
     super(plugin.app);
     const library = plugin.libraryOf(file);
     const props = library.props(file) ?? {};
     this.title = library.title(file);
+    this.suggested = suggestTags(library.entries(), toKind(props.type) ?? "book");
     this.drafts = Array.from({ length: slotsOf(props) }, (_, i): CopyDraft => {
       const p = readPurchase(props, i + 1);
       const raw = props[keyFor("price", i + 1)];
@@ -50,6 +56,8 @@ export class PurchaseModal extends Modal {
 
   private draw(): void {
     const { contentEl: el, drafts } = this;
+    this.pickers.forEach((p) => p.finish());
+    this.pickers = [];
     el.empty();
     drafts.forEach((d, i) => this.copy(el, d, i));
     const foot = el.createDiv("raf-purchase-foot");
@@ -78,6 +86,10 @@ export class PurchaseModal extends Modal {
         this.draw();
       });
     }
+    d.difference ??= [];
+    const tags = new Setting(box).setName("Tags").setDesc("What sets this copy apart.");
+    tags.settingEl.addClass("raf-copy-setting");
+    this.pickers.push(tagPicker(tags.controlEl, d.difference, this.suggested, `Tag for copy ${i + 1}`));
     new Setting(box).setName("Price").addText((t) => {
       t.setValue(d.text).onChange((v) => (d.text = v));
       t.inputEl.inputMode = "decimal";
@@ -131,6 +143,7 @@ export class PurchaseModal extends Modal {
 
   private async save(button: HTMLButtonElement): Promise<void> {
     const { drafts, plugin } = this;
+    this.pickers.forEach((p) => p.finish());
     for (const [i, d] of drafts.entries()) {
       const paid = parseMoney(d.text);
       if (d.text.trim() && !paid) return void new Notice(`The price of copy ${i + 1} isn't a number.`);
@@ -158,10 +171,11 @@ export function drawPurchases(el: HTMLElement, plugin: RafPlugin, file: TFile, p
   for (let i = 1; i <= n; i++) {
     const p = readPurchase(props, i);
     const facts = [p.price !== undefined ? money(p.price, p.currency, language) : "", p.bought ? day(p.bought, language) : ""].filter(Boolean).join(" · ");
-    if (n < 2 && !facts && !p.bill) continue;
+    if (n < 2 && isBlank(p)) continue;
     const row = el.createDiv("raf-paid");
     if (n > 1) row.createSpan({ cls: "raf-paid-copy", text: `Copy ${i}` });
-    row.createSpan({ text: facts || (p.bill ? "" : "Nothing noted") });
+    for (const t of p.difference ?? []) row.createSpan({ cls: "raf-tag", text: t });
+    if (facts || isBlank(p)) row.createSpan({ text: facts || "Nothing noted" });
     const bill = library.billFile(p.bill, file);
     if (!p.bill) continue;
     const b = row.createEl("button", { cls: "raf-paid-bill", attr: { "aria-label": n > 1 ? `Bill of copy ${i}` : "Bill" } });

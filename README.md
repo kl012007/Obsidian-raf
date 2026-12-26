@@ -12,7 +12,7 @@ Your books, comics, manga, movies, series, anime and music on a shelf. Scan a ba
 - **Duplicates** are always marked. Count several copies of the same thing if you want to.
 - **Many sources at once.** You decide which one ranks higher.
 - **Things without a barcode**, such as old books, or whole series: tick the volumes you have, and keep track of the episode, issue or chapter you are at.
-- **Price, date and a photo of the bill** for each copy.
+- **Tags, price, date and a photo of the bill** for each copy.
 - **Your own files:** link an e-book, songs or a film, and read, listen or watch from its page.
 - **Your own covers and details** for things that no source knows.
 - **Import** from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs, LibraryThing, spreadsheets, databases and other vaults.
@@ -72,9 +72,9 @@ A manga, comic, series or anime that you search for by name is one note for the 
 
 Scanning the ISBN of a single volume makes a note for that volume. If its source files it under comics or manga, it goes there. The pencil changes the type, and has fields for the series and the number in it. For several volumes of an old book, add it yourself and fill in **Volumes**.
 
-## Price, date and bill
+## Copies: tags, price, date and bill
 
-Tap **Add price and bill** on an item's page. Each copy has its own price, currency, date and photo of the bill, as *Copy 1*, *Copy 2* and so on. The photos are kept in the folder `Bills` of the library. In the notes these are the properties `price`, `currency`, `bought` and `bill`, then `price 2` and so on, so you can use them in Bases. Export and import know them too.
+Tap **Add tags, price or bill** on an item's page. Each copy has its own tags that say what sets it apart, such as *Signed* or *Paperback*, and its own price, currency, date and photo of the bill, as *Copy 1*, *Copy 2* and so on. The photos are kept in the folder `Bills` of the library. In the notes these are the properties `price`, `currency`, `bought`, `bill` and `difference` (the tags), then `price 2` and so on, so you can use them in Bases. Export and import know them too.
 
 ## Pages and templates
 

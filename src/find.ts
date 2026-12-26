@@ -2,6 +2,7 @@ import { fold, toCode } from "./book";
 import type { Entry } from "./export";
 import { copiesOf, isPrint, KIND, KINDS } from "./kinds";
 import { bookId, creators } from "./library";
+import { parseKey } from "./purchase";
 
 /** Something in the library with its words, made ready to be searched. */
 export interface Doc {
@@ -40,7 +41,7 @@ export function toDoc(entry: Entry): Doc {
       { words: words(flat(creators(p, kind))), weight: 0.85 },
       { words: words([p.subtitle, p.originalTitle, p.series, entry.name].map(flat).join(" ")), weight: 0.7 },
       // With the names of the user's own properties, so that "column 3" finds something.
-      { words: rest.flatMap(([k, v]) => (flat(v) ? words(`${k in KNOWN ? "" : k} ${flat(v)}`) : [])), weight: 0.45 },
+      { words: rest.flatMap(([k, v]) => (flat(v) ? words(`${k in KNOWN || parseKey(k)?.field === "difference" ? "" : k} ${flat(v)}`) : [])), weight: 0.45 },
     ],
     codes: [flat(p.isbn), flat(p.barcode)].map((c) => toCode(c) ?? c.replace(/[^\dXx]/g, "")).filter(Boolean),
   };
@@ -63,7 +64,7 @@ const FIELDS: Record<string, string> = {
   title: "title", name: "title", ad: "title", baslik: "title", author: "@by", by: "@by", director: "@by", artist: "@by", yazar: "@by", yonetmen: "@by", sanatci: "@by",
   publisher: "@maker", studio: "@maker", yayinevi: "@maker", genre: "genres", tur: "genres", year: "year", yil: "year", isbn: "@code", barcode: "@code", barkod: "@code",
   status: "status", durum: "status", rating: "rating", stars: "rating", puan: "rating", language: "language", lang: "language", dil: "language", translator: "translators", cevirmen: "translators",
-  type: "type", tip: "type", copies: "copies", kopya: "copies",
+  type: "type", tip: "type", copies: "copies", kopya: "copies", tag: "@tags", tags: "@tags", etiket: "@tags", difference: "@tags",
 };
 
 export function parse(query: string): Term[] {
@@ -110,7 +111,7 @@ function inField(doc: Doc, t: Term): number {
   const { field = "" } = t;
   if (field === "@code") return doc.codes.some((c) => c.includes(toCode(t.raw) ?? t.raw.replace(/[-\s]/g, ""))) ? 10 : 0;
   const key = field === "@by" ? KIND[kind].creator : field === "@maker" ? KIND[kind].maker : (Object.keys(p).find((k) => fold(k) === fold(field)) ?? field);
-  const value = p[key];
+  const value = field === "@tags" ? [p.tags, Object.entries(p).filter(([k]) => parseKey(k)?.field === "difference").map(([, v]) => v)] : p[key];
   // "year:1990-2000", "rating:>=4" and "rating:4+"
   const [, from, to] = t.raw.match(/^(\d+(?:\.\d+)?)(?:-|\.\.)(\d+(?:\.\d+)?)$/) ?? [];
   const [, sign, n] = t.raw.match(/^([<>]=?)\s*(\d+(?:\.\d+)?)$/) ?? [];
