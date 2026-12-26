@@ -87,7 +87,13 @@ export async function lookupIsbn(isbn: string, opts: LookupOptions): Promise<Loo
 /** For films and albums. When a source only knows the name on the box, the others are asked about that name. */
 export async function lookupBarcode(ean: string, opts: LookupOptions, byName = true): Promise<LookupResult> {
   const asked = [...new Set([...ranked(opts, "music"), ...ranked(opts, "movie")])].filter((p) => p.byBarcode);
-  const { results, report } = await ask(asked, opts, async (p, key) => (await p.byBarcode?.(ean, key)) ?? null, (b) => !!b?.title);
+  const run = (providers: Provider[]) => ask(providers, opts, async (p, key) => (await p.byBarcode?.(ean, key)) ?? null, (b) => !!b?.title);
+  let { results, report } = await run(asked.filter((p) => !p.lastResort));
+  if (!results.length) {
+    const last = await run(asked.filter((p) => p.lastResort));
+    results = last.results;
+    report = [...report, ...last.report];
+  }
   const found = results.flatMap((r) => r.result ?? []);
   const kind = found[0]?.kind;
   let merged = mergeBooks(found.filter((b) => b.kind === kind));

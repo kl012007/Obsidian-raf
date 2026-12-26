@@ -8,6 +8,8 @@ export interface Provider {
   readonly kinds: readonly Kind[];
   /** Turkish stores: useful first for Turkish books, last for the rest. */
   readonly turkish?: boolean;
+  /** Only asked for a barcode when no other source knows it, because it allows few requests. */
+  readonly lastResort?: boolean;
   /** Set when the source can use, or needs, a key. */
   readonly key?: { required: boolean; help: string; url: string };
   byIsbn?(isbn: string, key: string): Promise<BookData | null>;

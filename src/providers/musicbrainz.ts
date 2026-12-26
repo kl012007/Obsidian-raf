@@ -1,5 +1,5 @@
 import { BookData, compact, languageName, names, toEan13, yearOf } from "../book";
-import { getJson } from "../http";
+import { getJson, HttpError } from "../http";
 import { bothForms, type Provider } from "./types";
 
 const BASE = "https://musicbrainz.org";
@@ -23,14 +23,23 @@ interface Release {
 }
 
 /** One request a second is allowed. */
-export const pace = { ms: 1050 };
+export const pace = { ms: 1200 };
 let next = 0;
 
-async function get<T>(path: string): Promise<T> {
+async function get<T>(path: string, again = 2): Promise<T> {
   const wait = next - Date.now();
   next = Math.max(next, Date.now()) + pace.ms;
   if (wait > 0) await new Promise((done) => window.setTimeout(done, wait));
-  return getJson<T>({ url: `${BASE}/ws/2/${path}&fmt=json`, headers });
+  try {
+    return await getJson<T>({ url: `${BASE}/ws/2/${path}&fmt=json`, headers });
+  } catch (e) {
+    // 503 is how it says that it is busy.
+    if (again && e instanceof HttpError && e.status === 503) {
+      next += pace.ms;
+      return get(path, again - 1);
+    }
+    throw e;
+  }
 }
 
 const search = async (query: string, limit: number, plain = false) =>
@@ -68,7 +77,8 @@ function toBook(r: Release): BookData {
     barcode: toEan13(r.barcode) ?? undefined,
     format: /vinyl/i.test(format) ? "Vinyl" : /cassette/i.test(format) ? "Cassette" : /cd/i.test(format) ? "CD" : undefined,
     discs: media.length || undefined,
-    edition: r.disambiguation,
+    // It can also be a remark about one pressing, like "made in Italy".
+    edition: /edition|version|deluxe|remaster|expanded|anniversary|special|limited|box/i.test(r.disambiguation ?? "") ? r.disambiguation : undefined,
     language: languageName(r["text-representation"]?.language),
     genres: names([...(r.genres ?? [])].sort((a, b) => (b.count ?? 0) - (a.count ?? 0)).map((g) => g.name))?.slice(0, 5),
     tracks: media.flatMap((m) => m.tracks ?? []).map((t) => t.title ?? "").filter(Boolean),

@@ -15,6 +15,7 @@ export const upcItemDb: Provider = {
   id: "upcitemdb",
   name: "UPCitemdb",
   kinds: ["movie", "music"],
+  lastResort: true,
   about: "Finds the name behind a DVD or CD barcode. No key, 100 scans a day.",
   async byBarcode(ean) {
     const { items } = await getJson<{ items?: Item[] }>({ url: `https://api.upcitemdb.com/prod/trial/lookup?upc=${ean}` }).catch((e) => {

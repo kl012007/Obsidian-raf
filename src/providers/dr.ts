@@ -79,7 +79,10 @@ export function parseDr(product: Loose, details: Loose = {}, kind: Kind = "book"
   const link = str(details.Url) ?? str(product.Url);
   const name = str(details.ProductName) ?? str(product.Name);
   const music = kind === "music";
-  const pack = music ? packaging(`${name} ${str(product.MediaType) ?? ""}`) : {};
+  const pack = music ? packaging(name ?? "") : {};
+  // An album with a bonus DVD is still an album.
+  const media = music ? packaging(str(product.MediaType) ?? "").format : undefined;
+  if (media && media !== "DVD") pack.format = media;
 
   return compact({
     source: dr.name,
