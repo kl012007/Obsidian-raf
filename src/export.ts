@@ -5,6 +5,7 @@ import { writeSqlite } from "./files/sqlite";
 import { Cell, Table, unique, utf8 } from "./files/table";
 import { writeXlsx } from "./files/xlsx";
 import { KIND, Kind, KINDS } from "./kinds";
+import { keyFor, parseKey } from "./purchase";
 import type { Props } from "./sync-core";
 
 export const OPS = { contains: "contains", is: "is", not: "is not", least: "is at least", most: "is at most", filled: "is filled in", empty: "is empty" } as const;
@@ -53,6 +54,8 @@ export interface Plan {
   format: Format;
   covers: boolean;
   separator: Separator;
+  /** The version that made it, since there are more kinds than three. */
+  since?: number;
 }
 export interface SavedPlan {
   name: string;
@@ -76,8 +79,11 @@ export const NOTE = "@note";
 export const TEXT = "@text";
 
 export const defaultPlan = (separator: Separator): Plan => ({
-  kinds: [...KINDS], statuses: [], filters: [], columns: null, sort: "title", down: false, format: "xlsx", covers: false, separator,
+  kinds: [...KINDS], statuses: [], filters: [], columns: null, sort: "title", down: false, format: "xlsx", covers: false, separator, since: 6,
 });
+
+/** When "everything" was three kinds. */
+const BEFORE = ["book", "movie", "music"];
 
 /** From storage, so checked. */
 export function readPlans(x: unknown): SavedPlan[] {
@@ -87,7 +93,8 @@ export function readPlans(x: unknown): SavedPlan[] {
     const p = s?.plan;
     if (!p || typeof s?.name !== "string" || !s.name) return [];
     const plan: Plan = {
-      kinds: KINDS.filter((k) => texts(p.kinds).includes(k)),
+      kinds: !p.since && BEFORE.every((k) => texts(p.kinds).includes(k)) ? [...KINDS] : KINDS.filter((k) => texts(p.kinds).includes(k)),
+      since: 6,
       statuses: texts(p.statuses),
       filters: (Array.isArray(p.filters) ? p.filters : []).filter((f) => f && typeof f.prop === "string" && f.op in OPS && typeof f.value === "string"),
       columns: Array.isArray(p.columns) ? texts(p.columns) : null,
@@ -149,23 +156,25 @@ const number = (s: string): number => (s.trim() ? Number(s.trim().replace(",", "
 // The details of each
 
 const ORDER = [
-  NOTE, "type", "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label", "year", "pages", "minutes",
-  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "status", "rating", "progress", "started", "finished", "added", "copies", "files", "cover", "url",
+  NOTE, "type", "title", "subtitle", "originalTitle", "authors", "directors", "creators", "artists", "translators", "cast", "series", "volume", "publisher", "studio", "network", "label", "year",
+  "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "pages", "minutes",
+  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "status", "rating", "progress", "progressIn", "owned", "started", "finished", "added", "copies", "price", "currency", "bought", "bill", "files", "cover", "url",
 ];
 
 /** Every property that is used by at least one of them, in a sensible order. */
 export function columnsOf(entries: Entry[]): string[] {
   const found = new Set<string>([NOTE]);
   for (const e of entries) for (const [k, v] of Object.entries(e.props)) if (v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)) found.add(k);
-  const known = ORDER.filter((k) => found.has(k));
+  const more = [...found].flatMap((k) => (ORDER.includes(k) ? [] : (parseKey(k) ?? []))).sort((a, b) => a.copy - b.copy || ORDER.indexOf(a.field) - ORDER.indexOf(b.field)).map((x) => keyFor(x.field, x.copy));
+  const known = ORDER.flatMap((k) => [...(found.has(k) ? [k] : []), ...(k === "bill" ? more : [])]);
   const last = ["big", "bookId"].filter((k) => found.has(k));
-  return [...known, ...[...found].filter((k) => !ORDER.includes(k) && !last.includes(k)).sort(), ...last, TEXT];
+  return [...known, ...[...found].filter((k) => !ORDER.includes(k) && !more.includes(k) && !last.includes(k)).sort(), ...last, TEXT];
 }
 
 /** Without a choice, everything except the text of the notes and what only Raf needs. */
 export const usualColumns = (all: string[]): string[] => all.filter((c) => ![TEXT, NOTE, "big", "bookId"].includes(c));
 
-const LABELS: Record<string, string> = { [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case" };
+const LABELS: Record<string, string> = { [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", episodesPerSeason: "Episodes per season", progressIn: "Progress in" };
 export function columnLabel(id: string): string {
   if (LABELS[id]) return LABELS[id];
   const words = id.replace(/(\p{Ll})(\p{Lu})/gu, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);

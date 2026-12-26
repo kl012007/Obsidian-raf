@@ -1,6 +1,6 @@
 import { setIcon } from "obsidian";
 import { disc, draw, Item } from "./item";
-import { KIND } from "./kinds";
+import { isPrint, KIND } from "./kinds";
 
 /** The small window with details that the first press shows. */
 export class Peek {
@@ -127,10 +127,10 @@ function build(stage: HTMLElement, i: Item, win: Window): { w: number; h: number
     };
   }
 
-  const inside = stage.createDiv(`raf-open-inside is-${i.kind} is-${i.shape}`);
+  const inside = stage.createDiv(`raf-open-inside is-${KIND[i.kind].like} is-${i.shape}`);
   const leaves: HTMLElement[] = [];
   const things: HTMLElement[] = [];
-  if (i.kind === "book") {
+  if (isPrint(i.kind)) {
     lines(inside.createDiv("raf-page"), i.title);
     for (let n = 0; n < 4; n++) {
       const leaf = stage.createDiv("raf-open-leaf");
@@ -154,7 +154,7 @@ function build(stage: HTMLElement, i: Item, win: Window): { w: number; h: number
   const lid = stage.createDiv("raf-open-lid");
   const front = lid.createDiv("raf-open-front");
   draw(front, look);
-  lid.createDiv(`raf-open-back is-${i.kind} is-${i.shape}`);
+  lid.createDiv(`raf-open-back is-${KIND[i.kind].like} is-${i.shape}`);
   const [w, h] = [front.offsetWidth, front.offsetHeight];
   stage.setCssProps({ "--raf-w-px": `${w}px`, "--raf-h-px": `${h}px` });
   return {

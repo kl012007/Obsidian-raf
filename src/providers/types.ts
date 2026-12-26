@@ -16,6 +16,8 @@ export interface Provider {
   /** For films and albums. The answer says which of the two it is. */
   byBarcode?(ean: string, key: string): Promise<BookData | null>;
   byText?(query: string, key: string, kind: Kind): Promise<BookData[]>;
+  /** The same thing again by its address, for example to see whether a series got new episodes. Null if the address is another source's. */
+  byUrl?(url: string, key: string): Promise<BookData | null>;
   /** Fetches what a search result leaves out. */
   details?(book: BookData, key: string): Promise<BookData | null>;
 }

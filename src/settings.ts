@@ -6,6 +6,8 @@ import { PROVIDERS } from "./providers";
 import { PLACEHOLDERS } from "./template";
 
 export class RafSettingTab extends PluginSettingTab {
+  /** The lists of sources that are folded out. */
+  private unfolded = new Set<Kind>();
   constructor(app: App, private plugin: RafPlugin) {
     super(app, plugin);
   }
@@ -151,8 +153,13 @@ export class RafSettingTab extends PluginSettingTab {
     const { settings: s } = plugin;
     const mine = s.sources[kind];
     const save = (list: typeof mine) => plugin.save({ sources: { ...s.sources, [kind]: list } });
-    const box = el.createDiv("raf-sources");
-    box.createDiv({ cls: "raf-sources-kind", text: KIND[kind].many });
+    const box = el.createEl("details", { cls: "raf-sources" });
+    box.open = this.unfolded.has(kind);
+    box.addEventListener("toggle", () => (box.open ? this.unfolded.add(kind) : this.unfolded.delete(kind)));
+    const names = mine.filter((x) => x.on).flatMap((x) => PROVIDERS.find((p) => p.id === x.id && !(p.key?.required && !plugin.keyFor(p.id)))?.name ?? []);
+    const head = box.createEl("summary", { cls: "raf-sources-kind" });
+    head.createSpan({ text: KIND[kind].many });
+    head.createSpan({ cls: "raf-sources-names", text: names.join(", ") || "None" });
     mine.forEach((source, i) => {
       const p = PROVIDERS.find((x) => x.id === source.id);
       if (!p) return;

@@ -13,7 +13,7 @@ const note = (title = "T", isbn = X, body = "text") => `---\ntype: "book"\ntitle
 describe("the list of libraries", () => {
   it("starts with what there was before there could be several", () => {
     expect(readLibraries({ folder: "Kitaplar", templates: { book: "Mine", movie: "Movie", music: "Album" } })).toEqual([
-      { id: "main", name: "Kitaplar", folder: "Kitaplar", sync: true, templates: { book: "Mine", movie: "Movie", music: "Album" } },
+      { id: "main", name: "Kitaplar", folder: "Kitaplar", sync: true, templates: { book: "Mine", comic: "Book", manga: "Book", movie: "Movie", series: "Movie", anime: "Movie", music: "Album" } },
     ]);
     expect(readLibraries({ libraries: [comics, comics, { id: "x" }, null, { id: "__proto__", folder: "a" }] }).map((l) => l.id)).toEqual(["main", "comics"]);
   });

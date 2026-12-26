@@ -2,6 +2,7 @@ import { Modal, Notice, Platform, setIcon, Setting, TFile } from "obsidian";
 import { fold } from "./book";
 import { copyIn, insideOf, pathOf } from "./disk";
 import { itemOf } from "./item";
+import { isPrint } from "./kinds";
 import type RafPlugin from "./main";
 import { fits, inOrder, insideLink, MEDIA, readMedia, toUrl, typeOf, USUAL } from "./media";
 import { creators } from "./library";
@@ -48,7 +49,7 @@ export class FilesModal extends Modal {
 
     el.createDiv("raf-export-head").createSpan({ text: "Or from your vault" });
     const props = library.props(this.file) ?? {};
-    const code = item.kind === "book" ? props.isbn : props.barcode;
+    const code = isPrint(item.kind) ? props.isbn : props.barcode;
     const usual = USUAL[item.kind];
     const all = this.app.vault.getFiles().flatMap((f) => {
       const type = typeOf(f.name);

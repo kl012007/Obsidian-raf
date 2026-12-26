@@ -90,8 +90,8 @@ finished:
 };
 
 export const PLACEHOLDERS = [
-  "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label",
-  "year", "pages", "minutes", "tracks", "format", "discs", "edition", "isbn", "barcode", "language", "genres", "description", "cover", "url", "date",
+  "title", "subtitle", "originalTitle", "authors", "directors", "creators", "artists", "translators", "cast", "publisher", "studio", "network", "label",
+  "year", "series", "volume", "volumes", "issues", "chapters", "seasons", "episodes", "pages", "minutes", "tracks", "format", "discs", "edition", "isbn", "barcode", "language", "genres", "description", "cover", "url", "date",
 ] as const;
 type Placeholder = (typeof PLACEHOLDERS)[number];
 
@@ -123,8 +123,16 @@ export function itemProps(b: BookData, cover: string | undefined): Props {
     [KIND[kind].creator]: b.authors,
     cast: b.cast,
     translators: b.translators,
+    series: b.series,
+    volume: b.volume,
     [KIND[kind].maker]: b.publisher,
     year: b.year,
+    volumes: b.volumes,
+    issues: b.issues,
+    chapters: b.chapters,
+    seasons: b.seasons,
+    episodes: b.episodes,
+    episodesPerSeason: b.episodesPerSeason,
     pages: b.pages,
     minutes: b.minutes,
     format: b.format,
@@ -145,8 +153,9 @@ export function itemProps(b: BookData, cover: string | undefined): Props {
 export function render(template: string, book: BookData, cover: string | undefined): string {
   const kind = book.kind ?? "book";
   const values: Record<Placeholder, unknown> = {
-    title: book.title, subtitle: book.subtitle, originalTitle: book.originalTitle, authors: book.authors, directors: book.authors, artists: book.authors,
-    translators: book.translators, cast: book.cast, publisher: book.publisher, studio: book.publisher, label: book.publisher, year: book.year,
+    title: book.title, subtitle: book.subtitle, originalTitle: book.originalTitle, authors: book.authors, directors: book.authors, creators: book.authors, artists: book.authors,
+    translators: book.translators, cast: book.cast, publisher: book.publisher, studio: book.publisher, network: book.publisher, label: book.publisher, year: book.year,
+    series: book.series, volume: book.volume, volumes: book.volumes, issues: book.issues, chapters: book.chapters, seasons: book.seasons, episodes: book.episodes,
     pages: book.pages, minutes: book.minutes, tracks: book.tracks?.map((t, i) => `${i + 1}. ${t}`).join("\n"), format: book.format, discs: book.discs,
     edition: book.edition, isbn: book.isbn, barcode: book.barcode, language: book.language, genres: book.genres, description: book.description,
     cover, url: book.url, date: today(),

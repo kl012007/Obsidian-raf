@@ -1,3 +1,5 @@
+import { getLanguage } from "obsidian";
+import { codeOfCurrency } from "./purchase";
 import { readPlans, SavedPlan } from "./export";
 import { LibraryConfig, readLibraries } from "./libraries";
 import { normalizeSources, Sources } from "./lookup";
@@ -19,6 +21,8 @@ export interface RafSettings {
   countCopies: boolean;
   /** Whether files that are linked to a note get copied into the vault, on a computer. */
   copyFiles: boolean;
+  /** Code of the currency that a price gets if nothing else is chosen. */
+  currency: string;
   autoSync: boolean;
   syncDeletions: boolean;
   /** Experimental: an info window first, then the book, case or sleeve opens before its page does. */
@@ -39,15 +43,24 @@ const DEFAULTS: RafSettings = {
   keepScanning: false,
   countCopies: false,
   copyFiles: false,
+  currency: "",
   autoSync: true,
   syncDeletions: false,
   opening: false,
   exports: [],
 };
 
+/** From the region that the device is set to. */
+function homeCurrency(): string {
+  const region = navigator.language?.split("-")[1] ?? "";
+  const known: Record<string, string> = { TR: "TRY", US: "USD", GB: "GBP", JP: "JPY", CH: "CHF", CA: "CAD", AU: "AUD", AZ: "AZN", RU: "RUB" };
+  return known[region] ?? (/^(DE|FR|IT|ES|NL|BE|AT|IE|PT|GR|FI|LU|SK|SI|EE|LV|LT|HR|CY|MT)$/.test(region) ? "EUR" : "USD");
+}
+
 export function readSettings(saved: unknown): RafSettings {
   // Before 1.4 there was one library, with its folder and templates here.
   const { folder, templates, ...now } = (saved ?? {}) as Partial<RafSettings> & { folder?: unknown; templates?: unknown };
   const s = { ...DEFAULTS, ...now };
+  s.currency = codeOfCurrency(s.currency) ?? (getLanguage() === "tr" ? "TRY" : homeCurrency());
   return { ...s, libraries: readLibraries({ libraries: now.libraries, folder, templates }), keys: { ...s.keys }, sources: normalizeSources(s.sources), exports: readPlans(s.exports) };
 }

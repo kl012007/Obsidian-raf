@@ -1,6 +1,6 @@
 # Raf for Obsidian
 
-Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the title, cover and details from Turkish and English sources. *Raf* is Turkish for *shelf*.
+Your books, comics, manga, movies, series, anime and music on a shelf. Scan a barcode, and Raf fills in the title, cover and details from Turkish and English sources. *Raf* is Turkish for *shelf*.
 
 ![The shelf](docs/shelf.png)
 
@@ -11,6 +11,8 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 - **Search** what you have by title, name, ISBN, barcode, shelf or anything else you wrote, even with typing mistakes.
 - **Duplicates** are always marked. Count several copies of the same thing if you want to.
 - **Many sources at once.** You decide which one ranks higher.
+- **Things without a barcode**, such as old books, or whole series: tick the volumes you have, and keep track of the episode, issue or chapter you are at.
+- **Price, date and a photo of the bill** for each copy.
 - **Your own files:** link an e-book, songs or a film, and read, listen or watch from its page.
 - **Your own covers and details** for things that no source knows.
 - **Import** from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs, LibraryThing, spreadsheets, databases and other vaults.
@@ -30,7 +32,7 @@ Needs Obsidian 1.11.4 or newer.
 Open the shelf with the icon on the left, or the command **Open library**. From there:
 
 - **Scan** a barcode. Keep the scanner open to add several in a row.
-- **Search** by name, ISBN or barcode.
+- **Search** by name, ISBN or barcode. Choose first what it is: a book, comic, manga, movie, series, anime or album.
 - **Add it yourself** if no source knows it. Choose a cover, take a photo of it, or paste an image link. The pencil on each note changes the details and cover later.
 
 **On Android**, Obsidian isn't allowed to use the camera directly, so the scanner takes a photo of the barcode instead.
@@ -46,8 +48,12 @@ Open the shelf with the icon on the left, or the command **Open library**. From 
 | Hardcover | Books | Free, needed |
 | Apple | Books, music | No |
 | MusicBrainz, Deezer | Music | No |
-| TMDB | Movies | Free, needed |
-| Wikidata and Wikipedia | Movies | No |
+| AniList, Kitsu | Manga, anime | No |
+| Grand Comics Database | Comics | No |
+| Comic Vine | Comics, with covers | Free, needed |
+| TVmaze | Series | No |
+| TMDB | Movies, series | Free, needed |
+| Wikidata and Wikipedia | Movies, series, comics | No |
 | UPCitemdb | Names behind DVD and CD barcodes, 100 a day | No |
 
 All sources that are turned on get asked. If several know the same thing, the higher one wins, and the others fill the gaps. Turkish stores go last for books that aren't Turkish, which you can turn off.
@@ -55,6 +61,20 @@ All sources that are turned on get asked. If several know the same thing, the hi
 D&R and Kitapyurdu have no public API. Raf reads their websites, so they can stop working when those change. Raf only sends the code or name that you look up. Keys are kept in Obsidian's secret storage, not in your vault.
 
 There is no good free source for movie barcodes. If a DVD isn't found, search for it by name and it keeps the barcode you scanned.
+
+## Series, volumes and episodes
+
+A manga, comic, series or anime that you search for by name is one note for the whole series. On its page:
+
+- **+** goes to the next episode, volume, issue or chapter. The status changes when you start and when you reach the end.
+- **On your shelf** shows which volumes, issues or seasons you have and how many are missing. Tap the numbers, or type `1-12, 15`.
+- The command **Fill in this note's missing details** also gets the new number of episodes or volumes.
+
+Scanning the ISBN of a single volume makes a note for that volume. If its source files it under comics or manga, it goes there. The pencil changes the type, and has fields for the series and the number in it. For several volumes of an old book, add it yourself and fill in **Volumes**.
+
+## Price, date and bill
+
+Tap **Add price and bill** on an item's page. Each copy has its own price, currency, date and photo of the bill, as *Copy 1*, *Copy 2* and so on. The photos are kept in the folder `Bills` of the library. In the notes these are the properties `price`, `currency`, `bought` and `bill`, then `price 2` and so on, so you can use them in Bases. Export and import know them too.
 
 ## Pages and templates
 
@@ -144,6 +164,8 @@ Install LAN Link on each device too and connect them. Raf then keeps the librari
 - If both devices changed a note, the text of both is kept.
 - Deletions are only followed if you turn that on. They go to the trash.
 - Notes you move out of the library folder stay on the other device.
+- Comics, manga, series and anime only go to devices with Raf 1.6 or newer.
+- Prices and photos of bills are synced too. Leave a library on one device if others shouldn't see them.
 - If the ISBN of one book is changed on several devices at the same time, you can end up with two notes for it.
 
 ### Scan hub
@@ -169,8 +191,8 @@ Turn it on under Settings → Raf → Experimental. Tapping something on the she
 ## Tested so far
 
 - Tested with up to three desktop Obsidian instances, some in mobile mode, on a simulated network. **Not yet tested on physical phones.**
-- Tested against the real services: D&R, Open Library, Inventaire, Apple, Deezer and MusicBrainz.
-- **Not tested against the real services yet:** Kitapyurdu, Google Books without a key, Wikidata and UPCitemdb refused the test server, and Hardcover and TMDB need a key.
+- Tested against the real services: D&R, Open Library, Inventaire, Apple, Deezer, MusicBrainz, AniList, Kitsu, TVmaze and Grand Comics Database.
+- **Not tested against the real services yet:** Kitapyurdu, Google Books without a key, Wikidata and UPCitemdb refused the test server, and Hardcover, TMDB and Comic Vine need a key.
 
 ## Important Notice
 

@@ -11,7 +11,10 @@ const TYPES: Record<MediaType, string[]> = {
 export const MEDIA = Object.values(TYPES).flat();
 
 /** What each kind usually has comes first. Everything can have everything: there are audiobooks and concert films. */
-export const USUAL: Record<Kind, MediaType[]> = { book: ["read", "audio", "video"], movie: ["video", "audio", "read"], music: ["audio", "video", "read"] };
+export const USUAL: Record<Kind, MediaType[]> = {
+  book: ["read", "audio", "video"], comic: ["read", "video", "audio"], manga: ["read", "video", "audio"],
+  movie: ["video", "audio", "read"], series: ["video", "audio", "read"], anime: ["video", "audio", "read"], music: ["audio", "video", "read"],
+};
 
 export function typeOf(name: string): MediaType | null {
   const ext = name.match(/\.([^./\\]+)$/)?.[1].toLowerCase() ?? "";

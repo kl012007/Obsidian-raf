@@ -2,8 +2,9 @@ import type { TFile } from "obsidian";
 import { copiesOf, isBig, Kind, KIND, toKind } from "./kinds";
 import { creators, Library } from "./library";
 import type { Props } from "./sync-core";
+import { reachOf } from "./track";
 
-type Shape = "book" | "dvd" | "bluray" | "uhd" | "cd" | "vinyl" | "tape";
+type Shape = "book" | "comic" | "manga" | "dvd" | "bluray" | "uhd" | "cd" | "vinyl" | "tape";
 
 /** What is needed to draw something on the shelf. */
 export interface Look {
@@ -34,9 +35,10 @@ export const hue = (s: string): number => [...s].reduce((n, c) => (n * 31 + c.ch
 
 function shapeOf(kind: Kind, format: unknown): Shape {
   const f = String(format ?? "");
-  if (kind === "movie") return /4k|uhd/i.test(f) ? "uhd" : /blu/i.test(f) ? "bluray" : "dvd";
-  if (kind === "music") return /vinyl|lp|plak/i.test(f) ? "vinyl" : /cassette|tape|kaset/i.test(f) ? "tape" : "cd";
-  return "book";
+  const { like } = KIND[kind];
+  if (like === "movie") return /4k|uhd/i.test(f) ? "uhd" : /blu/i.test(f) ? "bluray" : "dvd";
+  if (like === "music") return /vinyl|lp|plak/i.test(f) ? "vinyl" : /cassette|tape|kaset/i.test(f) ? "tape" : "cd";
+  return kind as "book" | "comic" | "manga";
 }
 
 export function lookOf(p: Props, title: string, by: string, cover: string | null): Look {
@@ -48,16 +50,19 @@ export function itemOf(library: Library, file: TFile): Item {
   const p = library.props(file) ?? {};
   const kind = toKind(p.type) ?? "book";
   const pages = Number(p.pages) || 0;
+  const total = reachOf(p)?.total ?? 0;
+  const many = (k: string, word: string) => (Number(p[k]) > 0 ? `${String(p[k])} ${word}${Number(p[k]) === 1 ? "" : "s"}` : null);
   const minutes = Number(p.minutes) || 0;
   const discs = Number(p.discs) || 0;
   const facts = [
-    p[KIND[kind].maker], p.year, pages ? `${pages} pages` : null, minutes ? (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`) : null,
+    p.series ? `${String(p.series)}${p.volume ? ` ${String(p.volume)}` : ""}` : p.volume ? `Volume ${String(p.volume)}` : null,
+    p[KIND[kind].maker], p.year, many("seasons", "season"), many("episodes", "episode"), many("volumes", "volume"), many("issues", "issue"), many("chapters", "chapter"), pages ? `${pages} pages` : null, minutes ? (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`) : null,
     p.format, discs > 1 ? `${discs} discs` : null, p.edition, p.language,
   ];
   return {
     ...lookOf(p, library.title(file), creators(p, kind).join(", "), library.coverSrc(file)),
     file, pages, copies: copiesOf(p), facts: facts.filter(Boolean).join(" · "), status: String(p.status ?? ""), rating: Number(p.rating) || 0,
-    read: p.status === KIND[kind].done ? 1 : pages ? Math.min(1, (Number(p.progress) || 0) / pages) : 0,
+    read: p.status === KIND[kind].done ? 1 : total ? Math.min(1, (Number(p.progress) || 0) / total) : 0,
   };
 }
 

@@ -5,7 +5,8 @@ import { readCsv } from "./files/csv";
 import { readSqlite } from "./files/sqlite";
 import { readText, Sheet } from "./files/table";
 import { readXlsx } from "./files/xlsx";
-import { KIND, Kind, packaging, toKind } from "./kinds";
+import { isPrint, KIND, Kind, packaging, toKind } from "./kinds";
+import { codeOfCurrency, parseMoney } from "./purchase";
 import { canLabel } from "./labels";
 import type { Props } from "./sync-core";
 import { splitNote } from "./template";
@@ -48,7 +49,7 @@ export const TARGETS: Record<string, string> = {
   title: "Title", subtitle: "Subtitle", originalTitle: "Original title", creator: "Author, director or artist", moreCreators: "More authors", translators: "Translator", cast: "Cast",
   maker: "Publisher, studio or label", year: "Year", pages: "Pages", minutes: "Minutes", format: "Format", discs: "Discs", edition: "Edition", code: "ISBN or barcode", language: "Language",
   genres: "Genres", type: "Type", status: "Status", shelves: "Shelves or tags", rating: "Rating", progress: "Progress", started: "Started", finished: "Finished", added: "Added",
-  description: "Description", review: "Review", notes: "Notes", body: "Text of the note", cover: "Cover", url: "Link", big: "Bigger case", copies: "Copies", bookId: "Raf ID",
+  description: "Description", review: "Review", notes: "Notes", body: "Text of the note", cover: "Cover", url: "Link", big: "Bigger case", copies: "Copies", price: "Price", currency: "Currency", bought: "Date bought", bookId: "Raf ID",
 };
 
 /** Names of columns, in English and Turkish, without accents and signs. */
@@ -87,6 +88,9 @@ const NAMES: Record<string, string> = Object.fromEntries(
     url: "url|link|letterboxd uri|baglanti",
     big: "big|bigger case",
     copies: "copies|owned copies|number of copies|quantity|qty|count|adet|kopya|kopya sayisi",
+    price: "price|purchase price|price paid|paid|cost|fiyat|fiyati|alis fiyati|satin alma fiyati|ucret|ucreti|tutar",
+    currency: "currency|para birimi",
+    bought: "bought|date bought|purchase date|purchased|date purchased|original purchase date|acquired|date acquired|alis tarihi|alinma tarihi|satin alma tarihi",
     bookId: "raf id|bookid",
   }).flatMap(([field, list]) => list.split("|").map((name) => [name, field]))
 );
@@ -205,8 +209,12 @@ function notesToSheet(notes: { path: string; text: string }[]): Sheet[] {
 
 function kindOf(text: unknown): Kind | null {
   const s = fold(String(text ?? ""));
+  if (/\b(manga\w*|manhwa|manhua)\b/.test(s)) return "manga";
+  if (/\b(comics?|comic books?|graphic novels?|cizgi roman\w*)\b/.test(s)) return "comic";
+  if (/\b(animes?|animeler)\b/.test(s)) return "anime";
+  if (/\b(tvseries|tvminiseries|tv|series|tv ?shows?|dizi\w*)\b/.test(s) && !/\btv ?movie\b/.test(s)) return "series";
   if (/\b(books?|e ?books?|audiobooks?|kitap\w*|roman)\b/.test(s)) return "book";
-  if (/\b(movies?|films?|filmler|dvds?|blu ?rays?|tv\w*|video|series|dizi\w*)\b/.test(s)) return "movie";
+  if (/\b(movies?|films?|filmler|dvds?|blu ?rays?|tv\w*|video)\b/.test(s)) return "movie";
   if (/\b(music|muzik\w*|albums?|albumler|cds?|vinyls?|lps?|plak\w*|songs?)\b/.test(s)) return "music";
   return null;
 }
@@ -312,7 +320,7 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
   let bad = 0;
   const columnsFor = (field: string) => fields.flatMap((f, i) => (f === field ? [i] : []));
   const values = (field: string) => columnsFor(field).flatMap((i) => rows.map((r) => r[i]));
-  const day = Object.fromEntries(["started", "finished", "added"].map((f) => [f, dayReader(values(f))]));
+  const day = Object.fromEntries(["started", "finished", "added", "bought"].map((f) => [f, dayReader(values(f))]));
   const rating = ratingReader(values("rating"), from);
   const lastFirst = isLastFirst(values("creator"), from);
 
@@ -331,7 +339,7 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     // An ISBN is always a book's.
     const isbn = read.find((c) => c && toIsbn13(c)) ?? null;
     const barcode = read.find((c) => c && !toIsbn13(c)) ?? null;
-    if (isbn && !get("type")) kind = "book";
+    if (isbn && !get("type") && !isPrint(kind)) kind = "book";
     let title = text("title")?.replace(/^\[\[|\]\]$/g, "");
     const code = isbn ?? barcode;
     // In a list of codes, what isn't one is most likely a title.
@@ -355,15 +363,15 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     const makers = people(get("creator"), lastFirst);
     put(creator, names([...makers, ...people(get("moreCreators"), lastFirst)]));
     put("translators", people(get("translators"), lastFirst));
-    if (kind === "movie") put("cast", people(get("cast"), false));
+    if (KIND[kind].like === "movie") put("cast", people(get("cast"), false));
     put(maker, text("maker"));
     put("year", columnsFor("year").map((i) => yearOf(row[i])).find(Boolean));
-    if (kind === "book") put("pages", number("pages"));
+    if (isPrint(kind)) put("pages", number("pages"));
     else put("minutes", minutes(text("minutes")));
     const pack = text("format");
-    const known = pack && kind !== "book" ? packaging(`_ (${pack.replace(/[()[\]]/g, " ")})`) : {};
-    put("format", kind === "book" ? pack && (/paper|mass|karton|ciltsiz/i.test(pack) ? "Paperback" : /hard|sert|ciltli/i.test(pack) ? "Hardcover" : /e-?book|kindle|digital|e-?kitap/i.test(pack) ? "E-book" : pack) : (known.format ?? formats.find((f) => fold(f) === fold(pack ?? "")) ?? (from === "Discogs" ? undefined : pack)));
-    put("discs", kind === "book" ? undefined : (number("discs") ?? known.discs));
+    const known = pack && !isPrint(kind) ? packaging(`_ (${pack.replace(/[()[\]]/g, " ")})`) : {};
+    put("format", isPrint(kind) ? pack && (/paper|mass|karton|ciltsiz/i.test(pack) ? "Paperback" : /hard|sert|ciltli/i.test(pack) ? "Hardcover" : /e-?book|kindle|digital|e-?kitap/i.test(pack) ? "E-book" : pack) : (known.format ?? formats.find((f) => fold(f) === fold(pack ?? "")) ?? (from === "Discogs" ? undefined : pack)));
+    put("discs", isPrint(kind) ? undefined : (number("discs") ?? known.discs));
     if (!props.edition) put("edition", known.edition);
     if (isbn) put("isbn", isbn);
     if (barcode) put("barcode", barcode);
@@ -373,10 +381,15 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     if (get("big") === true || /^(true|yes|1|evet)$/i.test(text("big") ?? "")) props.big = true;
     if ((number("copies") ?? 1) > 1) put("copies", number("copies"));
     put("bookId", text("bookId"));
+    const paid = parseMoney(get("price"));
+    if (paid) {
+      props.price = paid.price;
+      put("currency", codeOfCurrency(get("currency")) ?? paid.currency);
+    }
 
     put("rating", rating(get("rating")));
     put("progress", number("progress"));
-    for (const f of ["started", "finished", "added"]) put(f, day[f](get(f)));
+    for (const f of ["started", "finished", "added", "bought"]) put(f, day[f](get(f)));
     const shelves = list("shelves") ?? [];
     const role = roleOf(get("status")) ?? shelves.map(roleOf).find(Boolean) ?? null;
     if (role) props.status = statusFor(role, kind);
@@ -436,6 +449,7 @@ export function toBook({ kind, props, description, cover }: Incoming): BookData 
   const all: BookData = {
     source: "", kind, title: text("title"), subtitle: text("subtitle"), originalTitle: text("originalTitle"), authors: list(creator), translators: list("translators"), cast: list("cast"),
     publisher: text(maker), year: number("year"), pages: number("pages"), minutes: number("minutes"), format: text("format"), discs: number("discs"), edition: text("edition"),
+    series: text("series"), volume: number("volume"), volumes: number("volumes"), issues: number("issues"), chapters: number("chapters"), seasons: number("seasons"), episodes: number("episodes"),
     big: props.big === true || undefined, isbn: toIsbn13(props.isbn) ?? undefined, barcode: toEan13(props.barcode) ?? undefined, language: text("language"), genres: list("genres"),
     description, url: text("url"), cover,
   };
@@ -466,7 +480,7 @@ export type Clash = "fill" | "update" | "skip" | "copy";
 export function changesFor(have: Props, item: Incoming, how: Clash): Props {
   const out: Props = {};
   for (const [k, v] of Object.entries(item.props)) {
-    if (["type", "cover", "bookId", "added", "isbn", "barcode"].includes(k) && !(k === "barcode" && item.kind !== "book" && isEmpty(have[k]))) continue;
+    if (["type", "cover", "bookId", "added", "isbn", "barcode"].includes(k) && !(k === "barcode" && !isPrint(item.kind) && isEmpty(have[k]))) continue;
     // A new note starts at "to read" and page 0, which nobody chose.
     const untouched = isEmpty(have[k]) || (k === "status" && roleOf(have[k]) === "todo") || (k === "progress" && !have[k]);
     if ((how === "update" || untouched) && JSON.stringify(have[k]) !== JSON.stringify(v)) out[k] = v;

@@ -1,6 +1,6 @@
 import { BasesView, FileView, Keymap, Menu, QueryController, setIcon, TFile } from "obsidian";
 import { draw, hue, Item, itemOf, shapeClasses } from "./item";
-import { byLife, KIND, KINDS, toKind } from "./kinds";
+import { byLife, isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
 import type { Library } from "./library";
 import type RafPlugin from "./main";
 import { Peek, playOpening } from "./opening";
@@ -62,6 +62,7 @@ export class ShelfView extends BasesView {
     }));
     // Status groups follow the life of a book instead of the alphabet.
     if (groups.some((g) => KINDS.some((k) => KIND[k].statuses.includes(g.name)))) groups.sort((a, b) => byLife(a.name, b.name));
+    else if (groups.every((g) => toKind(g.name))) groups.sort((a, b) => KINDS.indexOf(a.name as Kind) - KINDS.indexOf(b.name as Kind));
 
     const now = JSON.stringify([this.names, this.library.id, this.library.folder, spines, size, captions, groups.map((g) => [g.name, g.items.map((b) => ({ ...b, file: b.file.path }))])]);
     if (now === this.drawn) return; // Typing in a note updates the data without changing the shelf.
@@ -160,7 +161,7 @@ export class ShelfView extends BasesView {
       return;
     }
     box.createDiv({ cls: "raf-welcome-title", text: "Nothing on this shelf yet" });
-    box.createEl("p", { text: "Scan the barcode on the back of a book, film or album, or find it by name." });
+    box.createEl("p", { text: "Scan the barcode on the back of a book, film or album. Anything without one, such as an old book or a series, is found by name." });
     const scan = box.createEl("button", { cls: "mod-cta", text: "Scan a barcode" });
     scan.addEventListener("click", here(() => this.plugin.openScanner()));
     const search = box.createEl("button", { text: "Find by name" });
@@ -185,6 +186,7 @@ export class ShelfView extends BasesView {
         );
       }
       menu.addItem((m) => m.setTitle("Add another copy").setIcon("copy-plus").setSection("raf-edit").onClick(() => void this.plugin.libraryOf(i.file).addCopy(i.file)));
+      menu.addItem((m) => m.setTitle("Price, date and bill").setIcon("receipt").setSection("raf-edit").onClick(() => this.plugin.openPurchases(i.file)));
       menu.addItem((m) => m.setTitle("Link files").setIcon("paperclip").setSection("raf-edit").onClick(() => this.plugin.openFiles(i.file)));
       menu.addItem((m) => m.setTitle("Edit details and cover").setIcon("pencil").setSection("raf-edit").onClick(() => this.plugin.openForm(i.file)));
       this.app.workspace.trigger("file-menu", menu, i.file, SHELF);
@@ -216,12 +218,12 @@ export class ShelfView extends BasesView {
     const el = this.item(row, i, "raf-spine");
     draw(el, i).remove(); // only for its colour and shape
     el.empty();
-    const width = { book: Math.max(24, Math.min(58, 18 + (i.pages || 220) / 14)), movie: i.big ? 40 : 24, music: i.shape === "vinyl" ? 14 : i.big ? 32 : 18 }[i.kind];
+    const width = { book: Math.max(24, Math.min(58, 18 + (i.pages || 220) / 14)), movie: i.big ? 40 : 24, music: i.shape === "vinyl" ? 14 : i.big ? 32 : 18 }[KIND[i.kind].like];
     // No two neighbouring books are quite the same height. Cases are.
-    const tall = i.kind === "book" ? 0.84 + (hue(i.title + i.by) % 17) / 100 : 1;
+    const tall = isPrint(i.kind) ? 0.84 + (hue(i.title + i.by) % 17) / 100 : 1;
     el.setCssProps({ "--raf-width": `${Math.round(width)}px`, "--raf-tall": String(tall) });
     el.createSpan({ cls: "raf-spine-title", text: i.title });
-    if (i.kind === "book" && i.title.length < 16) el.createSpan({ cls: "raf-spine-author", text: i.by.split(",")[0].split(" ").pop() ?? "" });
+    if (isPrint(i.kind) && i.title.length < 16) el.createSpan({ cls: "raf-spine-author", text: i.by.split(",")[0].split(" ").pop() ?? "" });
     if (i.read > 0 && i.read < 1) el.createDiv("raf-read").setCssProps({ "--raf-read": `${i.read * 100}%` });
   }
 }

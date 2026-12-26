@@ -1,4 +1,4 @@
-import type { Kind } from "./kinds";
+import { isPrint, Kind, KIND } from "./kinds";
 
 /**
  * What a source knows about a book, film or album. Every field except the source is optional, so sources
@@ -27,6 +27,17 @@ export interface BookData {
   big?: boolean;
   cast?: string[];
   tracks?: string[];
+  /** Name of the series that it is a part of, and which part. */
+  series?: string;
+  volume?: number;
+  /** Found as a whole series rather than as one book. Only used to tell results apart. */
+  whole?: boolean;
+  volumes?: number;
+  issues?: number;
+  chapters?: number;
+  seasons?: number;
+  episodes?: number;
+  episodesPerSeason?: number[];
   language?: string;
   genres?: string[];
   description?: string;
@@ -37,11 +48,11 @@ export interface BookData {
   covers?: string[];
 }
 
-export type BookField = Exclude<keyof BookData, "source" | "covers" | "kind" | "big">;
+export type BookField = Exclude<keyof BookData, "source" | "covers" | "kind" | "big" | "whole">;
 
 export const FIELDS: BookField[] = [
   "title", "subtitle", "originalTitle", "authors", "translators", "publisher", "year",
-  "pages", "isbn", "barcode", "minutes", "format", "discs", "edition", "cast", "tracks", "language", "genres", "description", "cover", "url",
+  "pages", "isbn", "barcode", "minutes", "format", "discs", "edition", "cast", "tracks", "series", "volume", "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "language", "genres", "description", "cover", "url",
 ];
 
 /** Returns a valid ISBN-13, or null. ISBN-10 is converted. Accepts spaces, hyphens and an "ISBN" prefix. */
@@ -80,7 +91,7 @@ export const codeOf = (b: BookData): string | undefined => b.isbn ?? b.barcode;
 
 /** Saves a scanned code under the right name. Only books have ISBNs, and some have another barcode as well. */
 export const withCode = (b: BookData, code: string): BookData => {
-  const book = (b.kind ?? "book") === "book";
+  const book = isPrint(b.kind);
   return book && toIsbn13(code) ? { ...b, isbn: code } : { ...b, isbn: book ? b.isbn : undefined, barcode: code };
 };
 
@@ -200,6 +211,7 @@ export function mergeBooks(books: BookData[]): MergedBook {
   const book: BookData = { source: names(books.flatMap((b) => b.source.split(", ")))?.join(", ") ?? "" };
   const kind = books.find((b) => b.kind)?.kind;
   if (kind) book.kind = kind;
+  if (books.some((b) => b.whole)) book.whole = true;
   const from: MergedBook["from"] = {};
   for (const field of FIELDS) {
     const hit = books.find((b) => !isEmpty(b[field]));
@@ -216,8 +228,11 @@ export function mergeBooks(books: BookData[]): MergedBook {
 export function sameWork(a: BookData, b: BookData): boolean {
   if (!a.title || !b.title || fold(a.title) !== fold(b.title)) return false;
   if ((a.kind ?? "book") !== (b.kind ?? "book")) return false;
+  // A series often has the name of its first volume.
+  if (isPrint(a.kind) && !!a.whole !== !!b.whole) return false;
+  if (a.volume && b.volume && a.volume !== b.volume) return false;
   // Films get remade under the same name.
-  if (a.kind === "movie" && a.year && b.year && Math.abs(a.year - b.year) > 1) return false;
+  if (KIND[a.kind ?? "book"].like === "movie" && a.year && b.year && Math.abs(a.year - b.year) > 1) return false;
   if (!a.authors?.length || !b.authors?.length) return true;
   const surname = (n: string) => fold(n).split(" ").pop();
   return a.authors.some((x) => b.authors?.some((y) => surname(x) === surname(y)));

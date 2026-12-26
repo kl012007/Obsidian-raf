@@ -1,8 +1,10 @@
-export const KINDS = ["book", "movie", "music"] as const;
+export const KINDS = ["book", "comic", "manga", "movie", "series", "anime", "music"] as const;
 export type Kind = (typeof KINDS)[number];
 
 interface KindInfo {
   one: string;
+  /** Which of the three it is made and handled like. */
+  like: "book" | "movie" | "music";
   many: string;
   /** On the button that links the first file. */
   linkFile: string;
@@ -21,18 +23,37 @@ interface KindInfo {
 
 export const KIND: Record<Kind, KindInfo> = {
   book: {
-    one: "Book", many: "Books", linkFile: "Link an e-book or audiobook", icon: "book", creator: "authors", maker: "publisher", creatorLabel: "Author", makerLabel: "Publisher",
+    one: "Book", like: "book", many: "Books", linkFile: "Link an e-book or audiobook", icon: "book", creator: "authors", maker: "publisher", creatorLabel: "Author", makerLabel: "Publisher",
     statuses: ["to read", "reading", "finished", "dropped"], doing: "reading", done: "finished", formats: ["Paperback", "Hardcover", "E-book"],
   },
+  comic: {
+    one: "Comic", many: "Comics", like: "book", linkFile: "Link a comic", icon: "message-square", creator: "authors", maker: "publisher", creatorLabel: "Author", makerLabel: "Publisher",
+    statuses: ["to read", "reading", "finished", "dropped"], doing: "reading", done: "finished", formats: ["Paperback", "Hardcover", "Single issues", "Omnibus", "E-book"],
+  },
+  manga: {
+    one: "Manga", many: "Manga", like: "book", linkFile: "Link the manga", icon: "book-open", creator: "authors", maker: "publisher", creatorLabel: "Author", makerLabel: "Publisher",
+    statuses: ["to read", "reading", "finished", "dropped"], doing: "reading", done: "finished", formats: ["Paperback", "Hardcover", "Omnibus", "E-book"],
+  },
   movie: {
-    one: "Movie", many: "Movies", linkFile: "Link the film", icon: "clapperboard", creator: "directors", maker: "studio", creatorLabel: "Director", makerLabel: "Studio",
+    one: "Movie", like: "movie", many: "Movies", linkFile: "Link the film", icon: "clapperboard", creator: "directors", maker: "studio", creatorLabel: "Director", makerLabel: "Studio",
     statuses: ["to watch", "watching", "watched", "dropped"], doing: "watching", done: "watched", formats: ["DVD", "Blu-ray", "4K UHD"],
   },
+  series: {
+    one: "Series", many: "Series", like: "movie", linkFile: "Link the episodes", icon: "tv", creator: "creators", maker: "network", creatorLabel: "Creator", makerLabel: "Network",
+    statuses: ["to watch", "watching", "watched", "dropped"], doing: "watching", done: "watched", formats: ["DVD", "Blu-ray", "4K UHD", "Streaming"],
+  },
+  anime: {
+    one: "Anime", many: "Anime", like: "movie", linkFile: "Link the episodes", icon: "tv", creator: "directors", maker: "studio", creatorLabel: "Director", makerLabel: "Studio",
+    statuses: ["to watch", "watching", "watched", "dropped"], doing: "watching", done: "watched", formats: ["DVD", "Blu-ray", "4K UHD", "Streaming"],
+  },
   music: {
-    one: "Album", many: "Music", linkFile: "Link the music", icon: "disc-3", creator: "artists", maker: "label", creatorLabel: "Artist", makerLabel: "Label",
+    one: "Album", like: "music", many: "Music", linkFile: "Link the music", icon: "disc-3", creator: "artists", maker: "label", creatorLabel: "Artist", makerLabel: "Label",
     statuses: ["to listen", "listened"], done: "listened", formats: ["CD", "Vinyl", "Cassette"],
   },
 };
+
+/** Books, comics and manga: they have pages and ISBNs. */
+export const isPrint = (kind: Kind | undefined): boolean => KIND[kind ?? "book"].like === "book";
 
 /** What someone is busy with comes first, then what is waiting, then what is done. */
 const life = (status: string): number => {
@@ -90,11 +111,12 @@ export function packaging(text: string): { format?: string; discs?: number; edit
 const BIG = /special|collector|limited|anniversary|deluxe|extended|ultimate|steelbook|\bbox|\bset\b|özel|koleksiyon|kutulu/i;
 
 /** Whether it comes in a bigger case. The `big` property decides if the user set it. */
-export function isBig(p: { type?: unknown; big?: unknown; discs?: unknown; edition?: unknown; format?: unknown }): boolean {
+export function isBig(p: { type?: unknown; big?: unknown; discs?: unknown; seasons?: unknown; edition?: unknown; format?: unknown }): boolean {
   if (typeof p.big === "boolean") return p.big;
   const discs = Number(p.discs) || 1;
-  if (p.type === "movie") return discs >= 3 || BIG.test(String(p.edition ?? ""));
-  if (p.type === "music") return p.format !== "Vinyl" && (discs >= 2 || BIG.test(String(p.edition ?? "")));
+  const like = KIND[toKind(p.type) ?? "book"].like;
+  if (like === "movie") return discs >= 3 || Number(p.seasons) > 1 || BIG.test(String(p.edition ?? ""));
+  if (like === "music") return p.format !== "Vinyl" && (discs >= 2 || BIG.test(String(p.edition ?? "")));
   return false;
 }
 

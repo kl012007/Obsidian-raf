@@ -1,6 +1,6 @@
 import { fold, toCode } from "./book";
 import type { Entry } from "./export";
-import { copiesOf, KIND, KINDS } from "./kinds";
+import { copiesOf, isPrint, KIND, KINDS } from "./kinds";
 import { bookId, creators } from "./library";
 
 /** Something in the library with its words, made ready to be searched. */
@@ -25,7 +25,7 @@ export interface Match {
 const flat = (v: unknown): string => (Array.isArray(v) ? v.map(flat).join(" ") : v === null || v === undefined || typeof v === "object" ? "" : String(v).replace(/^!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]$/, (_, path: string, name?: string) => name ?? path));
 const words = (s: string): string[] => fold(s).split(" ").filter(Boolean);
 /** Not worth finding something by. */
-const SILENT = new Set(["type", "cover", "url", "bookId", "big", "added", "progress", "files"]);
+const SILENT = new Set(["type", "cover", "url", "bookId", "big", "added", "progress", "files", "progressIn", "episodesPerSeason", "owned"]);
 const NAMED = new Set(["title", "subtitle", "originalTitle", "series", "authors", "directors", "artists", "isbn", "barcode"]);
 
 export function toDoc(entry: Entry): Doc {
@@ -204,11 +204,11 @@ export function duplicates(entries: Entry[]): Duplicate[] {
   for (const g of group((e) => {
     const [title, by] = [fold(flat(e.props.title ?? e.name)), fold(creators(e.props, e.kind)[0] ?? "")];
     // Remakes share a title. Without a name or a year there is no telling.
-    const other = e.kind === "movie" ? flat(e.props.year) : by;
-    return title && other ? `${e.kind}|${title}|${other}` : null;
+    const other = KIND[e.kind].like === "movie" ? flat(e.props.year) : by;
+    return title && other ? `${e.kind}|${title}|${other}|${isPrint(e.kind) ? flat(e.props.volume) : ""}` : null;
   })) {
     if (g.every((e) => said.has(e)) && new Set(g.map(codeOf)).size === 1) continue;
-    const who = g[0].kind === "movie" ? "year" : KIND[g[0].kind].creatorLabel.toLowerCase();
+    const who = KIND[g[0].kind].like === "movie" ? "year" : KIND[g[0].kind].creatorLabel.toLowerCase();
     const editions = new Set(g.map(codeOf).filter(Boolean)).size > 1;
     out.push({ why: `Same title and ${who} in ${g.length} notes${editions ? ", with different codes" : ""}`, entries: g });
   }

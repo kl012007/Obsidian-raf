@@ -7,11 +7,12 @@ import { FilesModal } from "./files-modal";
 import { FormModal } from "./form";
 import { HUB, HubView } from "./hub";
 import { ImportModal } from "./import-modal";
-import { Kind, KIND, KINDS, toKind } from "./kinds";
+import { isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
 import { checkFolder, LibraryConfig, MAIN } from "./libraries";
 import { bookId, Library } from "./library";
 import { LibraryModal, SwitchModal } from "./library-modal";
 import type { LookupOptions } from "./lookup";
+import { PurchaseModal } from "./purchase-modal";
 import { ScanModal } from "./scanner";
 import { SearchModal } from "./search";
 import { RafSettingTab } from "./settings";
@@ -69,7 +70,7 @@ export default class RafPlugin extends Plugin {
     this.addCommand({ id: "find", name: "Search your library", callback: () => this.openFind() });
     this.addCommand({ id: "duplicates", name: "Show duplicates", callback: () => this.openFind(true) });
     this.addCommand({ id: "scan", name: "Scan a barcode", callback: () => this.openScanner() });
-    this.addCommand({ id: "add", name: "Add a book, movie or album", callback: () => this.openSearch() });
+    this.addCommand({ id: "add", name: "Add something by name", callback: () => this.openSearch() });
     this.addCommand({ id: "add-by-hand", name: "Add something yourself", callback: () => this.openForm({ source: "", kind: this.lastKind }) });
     this.addCommand({ id: "scan-remote", name: "Open the scanner on connected devices", callback: () => this.sync.askForScanner() });
     this.addCommand({ id: "hub", name: "Open scan hub", callback: () => void this.openHub() });
@@ -87,6 +88,7 @@ export default class RafPlugin extends Plugin {
     this.addCommand({ id: "sync", name: "Sync now", callback: () => this.syncNow() });
     this.addBookCommand("refresh", "Fill in this note's missing details", (file) => void this.refresh(file));
     this.addBookCommand("edit", "Edit this note's details and cover", (file) => this.openForm(file));
+    this.addBookCommand("purchase", "Price, date and bill of this note", (file) => this.openPurchases(file));
     this.addBookCommand("files", "Link files to this note", (file) => this.openFiles(file));
     this.addBookCommand("template", "Add a template to this note", (file) =>
       new TemplateModal(this, (name) => void this.libraryOf(file).useTemplate(file, name), this.libraryOf(file)).open()
@@ -96,6 +98,7 @@ export default class RafPlugin extends Plugin {
     this.addSettingTab(new RafSettingTab(this.app, this));
 
     this.app.workspace.onLayoutReady(() => {
+      for (const l of this.libraries) void l.widen().catch((e) => console.error("Raf: could not update the shelf of", l.name, e));
       this.syncs.forEach((s) => s.attach());
       const { vault, metadataCache } = this.app;
       this.registerEvent(metadataCache.on("changed", (file) => {
@@ -341,7 +344,7 @@ export default class RafPlugin extends Plugin {
   /** `code` is a scanned one that no source knew. */
   openSearch(query = "", code?: string): void {
     // Only books have ISBNs, and a code that isn't one is hardly ever a book's.
-    const kind = !code ? this.lastKind : toIsbn13(code) ? "book" : this.lastKind === "book" ? "movie" : this.lastKind;
+    const kind = !code ? this.lastKind : toIsbn13(code) ? (isPrint(this.lastKind) ? this.lastKind : "book") : this.lastKind === "book" ? "movie" : this.lastKind;
     new SearchModal(this, query, code, kind).open();
   }
 
@@ -356,6 +359,10 @@ export default class RafPlugin extends Plugin {
 
   openForm(from: TFile | BookData): void {
     new FormModal(this, from).open();
+  }
+
+  openPurchases(file: TFile): void {
+    new PurchaseModal(this, file).open();
   }
 
   openFiles(file: TFile): void {

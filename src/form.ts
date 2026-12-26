@@ -3,7 +3,7 @@ import { DuplicateModal } from "./find-modal";
 import { BookData, httpsUrl, names, toCode, withCode } from "./book";
 import { shrink } from "./decode";
 import { draw, lookOf } from "./item";
-import { isBig, Kind, KIND, KINDS } from "./kinds";
+import { isBig, isPrint, Kind, KIND, KINDS } from "./kinds";
 import type { Picture } from "./library";
 import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
@@ -58,8 +58,8 @@ export class FormModal extends Modal {
 
   private show(): void {
     this.preview.empty();
-    const { title, authors, format, discs, edition, big } = this.book;
-    draw(this.preview.createDiv("raf-item"), lookOf({ type: this.kind, format, discs, edition, big }, title || "Title", authors?.join(", ") ?? "", this.shown));
+    const { title, authors, format, discs, edition, big, seasons } = this.book;
+    draw(this.preview.createDiv("raf-item"), lookOf({ type: this.kind, format, discs, edition, big, seasons }, title || "Title", authors?.join(", ") ?? "", this.shown));
   }
 
   private drawForm(): void {
@@ -71,6 +71,17 @@ export class FormModal extends Modal {
       kindTabs(el, kind, (k) => {
         this.book = { ...b, kind: k, format: undefined };
         this.drawForm();
+      });
+    }
+
+    // What is printed can turn out to be a comic, and a film a series.
+    if (this.from instanceof TFile && info.like !== "music") {
+      new Setting(el).setName("Type").addDropdown((d) => {
+        for (const k of KINDS) if (KIND[k].like === info.like) d.addOption(k, KIND[k].one);
+        d.setValue(kind).onChange((v) => {
+          b.kind = v as Kind;
+          this.drawForm();
+        });
       });
     }
 
@@ -109,8 +120,8 @@ export class FormModal extends Modal {
           this.show();
         })
       );
-    const number = (name: string, key: "year" | "pages" | "minutes" | "discs") =>
-      text(name, b[key]?.toString(), (v) => (b[key] = Math.round(Number(v)) || undefined)).then((s) => s.controlEl.querySelector("input")?.setAttribute("inputmode", "numeric"));
+    const number = (name: string, key: "year" | "pages" | "minutes" | "discs" | "volume" | "volumes" | "issues" | "chapters" | "seasons" | "episodes", desc = "") =>
+      text(name, b[key]?.toString(), (v) => (b[key] = Math.round(Number(v)) || undefined), desc).then((s) => s.controlEl.querySelector("input")?.setAttribute("inputmode", "numeric"));
     const list = (name: string, key: "authors" | "genres" | "cast") =>
       text(name, b[key]?.join(", "), (v) => (b[key] = names(v.split(","))), "Separate several with commas.");
 
@@ -118,8 +129,18 @@ export class FormModal extends Modal {
     list(info.creatorLabel, "authors");
     text(info.makerLabel, b.publisher, (v) => (b.publisher = v || undefined));
     number("Year", "year");
-    if (kind === "book") number("Pages", "pages");
-    else number("Minutes", "minutes");
+    if (isPrint(kind)) {
+      number("Pages", "pages");
+      text("Series", b.series, (v) => (b.series = v || undefined), "If it is a part of one.");
+      number("Number in the series", "volume");
+      if (kind === "comic") number("Issues", "issues", "How many there are, if this stands for the whole series.");
+      else number("Volumes", "volumes", "How many there are, if this stands for the whole series.");
+      if (kind === "manga") number("Chapters", "chapters");
+    } else {
+      if (kind === "series") number("Seasons", "seasons");
+      if (kind !== "movie" && info.like === "movie") number("Episodes", "episodes");
+      number(kind === "movie" || kind === "music" ? "Minutes" : "Minutes per episode", "minutes");
+    }
     new Setting(el).setName("Format").addDropdown((d) => {
       d.addOption("", "—");
       for (const f of new Set([...info.formats, ...(b.format ? [b.format] : [])])) d.addOption(f, f);
@@ -128,7 +149,7 @@ export class FormModal extends Modal {
         this.show();
       });
     });
-    if (kind !== "book") {
+    if (!isPrint(kind)) {
       number("Discs", "discs");
       text("Edition", b.edition, (v) => (b.edition = v || undefined), "Such as Special Edition, Steelbook or Box Set.");
       new Setting(el).setName("Bigger case").setDesc("Special editions and sets of discs get one by themselves.").addToggle((t) =>
@@ -137,10 +158,10 @@ export class FormModal extends Modal {
           this.show();
         })
       );
-      if (kind === "movie") list("Cast", "cast");
+      if (info.like === "movie") list("Cast", "cast");
     }
     list("Genres", "genres");
-    text(kind === "book" ? "ISBN" : "Barcode", this.code, (v) => (this.code = v));
+    text(isPrint(kind) ? "ISBN" : "Barcode", this.code, (v) => (this.code = v), "Leave it empty if it has none, as old books do.");
     if (!(this.from instanceof TFile)) {
       new Setting(el).setName("Description").addTextArea((t) => t.setValue(b.description ?? "").onChange((v) => (b.description = v.trim() || undefined)));
     }

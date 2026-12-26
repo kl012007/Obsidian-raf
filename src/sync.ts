@@ -1,6 +1,7 @@
 import { App, arrayBufferToBase64, base64ToArrayBuffer, Events, Notice, TFile } from "obsidian";
 import { toCode } from "./book";
 import { labelText, laterOf, Labels, NO_LABELS, readLabels } from "./labels";
+import { KINDS } from "./kinds";
 import { MAIN, Offer, readOffers } from "./libraries";
 import { AddResult, AddState, bookId, coverName, imageType, Library } from "./library";
 import type RafPlugin from "./main";
@@ -49,6 +50,8 @@ const MAX_COVER = 3_000_000;
 const MAX_SCANS = 1000;
 const STATES: AddState[] = ["added", "exists", "missing", "failed"];
 
+const OLD_KINDS = ["book", "movie", "music"];
+
 /** In the place of a scanner's id: the labels that all of them get. */
 export const SHARED = "";
 
@@ -65,6 +68,9 @@ export class Peer {
   stalled = 0;
   received = 0;
   quiet = true;
+  /** The kinds of things that its version knows. It would make new notes of the others again and again. */
+  kinds: readonly string[] = OLD_KINDS;
+  told = false;
   /** What libraries it has. Empty for older versions, which have one. */
   libraries: Offer[] = [];
   /** The books it had when it last listed them. */
@@ -231,7 +237,7 @@ export class Sync extends Events {
 
   /** `re` marks an answer. Everything else gets one, so it doesn't matter which device starts first or restarts. */
   private greet(peer: Peer, re: boolean): void {
-    this.send(peer, { t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync && this.library.syncs, re });
+    this.send(peer, { t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync && this.library.syncs, re, kinds: [...KINDS] });
   }
 
   open(): void {
@@ -283,6 +289,12 @@ export class Sync extends Events {
     if (!this.library.syncs) return;
     peer.echoes.clear();
     const { books, dead, tags } = await this.side(peer);
+    const unknown = [...this.library.books()].filter(([, file]) => !peer.kinds.includes(String(this.library.props(file)?.type)) && this.library.props(file)).map(([id]) => id);
+    for (const id of unknown) delete books[id];
+    if (unknown.length && !peer.told) {
+      peer.told = true;
+      new Notice(`Update Raf on ${peer.name} to sync ${unknown.length === 1 ? "1 note" : `${unknown.length} notes`} of a new kind too.`);
+    }
     const back = Object.fromEntries(Object.entries(this.past).filter(([id]) => has(books, id)));
     if (peer.id) this.send(peer, { t: "index", books, dead, tags, back, reply });
   }
@@ -302,6 +314,7 @@ export class Sync extends Events {
   }
 
   private sendBook(peer: Peer, r: BookRecord): boolean {
+    if (!peer.kinds.includes(String(r.props.type))) return false;
     const was = Object.keys(this.left).filter((old) => this.left[old] === r.id);
     return this.send(peer, { t: "book", r, b: baseTag(this.baseFor(peer, r.id)), ...(was.length ? { was } : {}) });
   }
@@ -342,12 +355,14 @@ export class Sync extends Events {
     // A greeting that isn't an answer means it just started, even if it was known before.
     const first = peer.id !== m.from || m.re !== true;
     peer.id = m.from;
+    peer.kinds = Array.isArray(m.kinds) ? strings(m.kinds) : OLD_KINDS;
     this.names.set(m.from, peer.name);
     // LAN Link's demo device echoes everything, so it answers with this device's own id.
     const real = m.from !== this.me;
     if (m.re !== true && real) this.greet(peer, true);
     if (first && real) {
       if (this.plugin.settings.autoSync) void this.sendIndex(peer, m.auto !== true);
+      if (this.plugin.settings.autoSync && this.library.syncs && peer.kinds !== OLD_KINDS) void this.askBills(peer);
       if (!this.isMain) return;
       this.sendLibraries(peer);
       this.sendLabels(peer, this.me);
@@ -356,6 +371,11 @@ export class Sync extends Events {
       for (const { to, msg } of this.asked.values()) if (to === m.from) this.send(peer, msg);
     }
     this.trigger("change");
+  }
+
+  /** Photos that didn't come with their note, as the connection broke or this device had an older version. */
+  private async askBills(peer: Peer): Promise<void> {
+    for (const name of await this.library.missingBills()) this.send(peer, { t: "cover?", name, bill: true });
   }
 
   private async handle(peer: Peer, m: Message): Promise<void> {
@@ -381,15 +401,15 @@ export class Sync extends Events {
         return;
       }
       case "cover?": {
-        const data = coverName(m.name) ? await this.library.readCover(m.name as string) : null;
-        if (data && data.byteLength <= MAX_COVER) this.send(peer, { t: "cover", name: m.name, d: arrayBufferToBase64(data) });
+        const data = coverName(m.name) ? await this.library.readCover(m.name as string, m.bill === true) : null;
+        if (data && data.byteLength <= MAX_COVER) this.send(peer, { t: "cover", name: m.name, d: arrayBufferToBase64(data), ...(m.bill === true ? { bill: true } : {}) });
         return;
       }
       case "cover": {
         const name = coverName(m.name);
         if (!name || typeof m.d !== "string") return;
         const image = base64ToArrayBuffer(m.d);
-        if (imageType(image)) await this.library.writeCover(name, image);
+        if (imageType(image)) await this.library.writeCover(name, image, m.bill === true);
         return;
       }
       case "scan":
@@ -565,7 +585,7 @@ export class Sync extends Events {
     if (changed) {
       if (has(this.dead, id)) this.revive(id);
       peer.received++;
-      if (missing) this.send(peer, { t: "cover?", name: missing });
+      for (const { name, bill } of missing) this.send(peer, { t: "cover?", name, ...(bill ? { bill } : {}) });
     }
     // Named on the scanner after no source knew it here.
     const file = library.books().get(id);

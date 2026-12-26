@@ -12,7 +12,7 @@ const MOST = 80;
 /** Shown in the line under the title already, or not worth showing. */
 const PLAIN = new Set([
   "type", "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label", "year", "pages", "minutes", "format", "discs", "edition", "big",
-  "isbn", "barcode", "bookId", "language", "genres", "cover", "url", "added", "status", "rating", "progress", "started", "finished", "copies", "files", "shelves", "series", "tags", "aliases", "cssclasses",
+  "isbn", "barcode", "bookId", "language", "genres", "cover", "url", "added", "status", "rating", "progress", "started", "finished", "copies", "files", "shelves", "series", "volume", "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "owned", "progressIn", "creators", "network", "tags", "aliases", "cssclasses",
 ]);
 
 /** Where something stands, or whatever else the user wrote on it. */

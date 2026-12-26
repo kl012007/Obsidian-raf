@@ -57,6 +57,14 @@ export class ScanModal extends Modal {
     button.createSpan({ text: Platform.isMobile ? "Take a photo of the barcode" : "Choose a photo" });
     button.addEventListener("click", () => photo.click());
 
+    const none = this.contentEl.createEl("button", { cls: "raf-scan-photo" });
+    setIcon(none.createSpan(), "search");
+    none.createSpan({ text: "It has no barcode" });
+    none.addEventListener("click", () => {
+      this.close();
+      this.plugin.openSearch();
+    });
+
     this.results = this.contentEl.createDiv("raf-scan-results");
 
     const labels = this.contentEl.createDiv("raf-scan-labels");

@@ -3,13 +3,15 @@ import { BookData, codeOf, compact, fold, toEan13, toIsbn13 } from "./book";
 import type { Entry } from "./export";
 import { request } from "./http";
 import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBook } from "./import";
-import { copiesOf, Kind, KIND, toKind } from "./kinds";
+import { copiesOf, isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
 import { LibraryConfig, MAIN, TEMPLATES } from "./libraries";
 import { Label, labelProps } from "./labels";
-import { completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
+import { byUrl, completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
+import { keyFor, parseKey, Purchase, removeCopy, slotsOf, writePurchases } from "./purchase";
 import type { RafSettings } from "./settings-data";
 import { BookRecord, Index, Props, safeName, same, stampOf } from "./sync-core";
 import { applyTemplate, itemProps, joinNote, render, splitNote, STARTER_TEMPLATES, today } from "./template";
+import { reachOf, parseRanges, toRanges } from "./track";
 
 export type AddState = "added" | "exists" | "missing" | "failed";
 /** What happened to one thing from a file. */
@@ -35,6 +37,7 @@ interface Facts {
 
 /** Travels in place of a cover's path, because the other device may use another folder. */
 const COVER = "raf-cover:";
+const BILL = "raf-bill:";
 
 export function bookId(props: Props | undefined | null): string | null {
   const kind = toKind(props?.type);
@@ -45,7 +48,7 @@ export function bookId(props: Props | undefined | null): string | null {
   return `t:${kind === "book" ? "" : `${kind}:`}${fold(String(props.title ?? ""))}|${fold(creators(props, kind)[0] ?? "")}`;
 }
 
-const codeIn = (props: Props, kind: Kind): string | null => (kind === "book" ? toIsbn13(props.isbn) : null) ?? toEan13(props.barcode);
+const codeIn = (props: Props, kind: Kind): string | null => (isPrint(kind) ? toIsbn13(props.isbn) : null) ?? toEan13(props.barcode);
 
 export const creators = (props: Props, kind: Kind): string[] =>
   [props[KIND[kind].creator]].flat().filter((c) => typeof c === "string" || typeof c === "number").map(String);
@@ -95,6 +98,9 @@ export class Library {
   }
   private get covers(): string {
     return `${this.folder}/Covers`;
+  }
+  private get bills(): string {
+    return `${this.folder}/Bills`;
   }
 
   changed(): void {
@@ -266,16 +272,18 @@ export class Library {
     const known = this.byCode(book.isbn) ?? this.byCode(book.barcode);
     if (known) return known;
     const kind = book.kind ?? "book";
+    const film = KIND[kind].like === "movie";
     const author = fold(book.authors?.[0] ?? "");
     return this.titles.get(`${kind}|${fold(book.title ?? "")}`)?.find((f) => {
       const p = this.props(f) ?? [...this.recent.values()].find((r) => r.file === f)?.props;
       if (!p) return false;
       // Another code is another edition, so names only count when one of the two has none.
       if (code && codeIn(p, kind)) return false;
-      if (kind === "movie" && book.year && Number(p.year) && Math.abs(book.year - Number(p.year)) > 1) return false;
+      if (book.volume && Number(p.volume) && book.volume !== Number(p.volume)) return false;
+      if (film && book.year && Number(p.year) && Math.abs(book.year - Number(p.year)) > 1) return false;
       const theirs = fold(creators(p, kind)[0] ?? "");
       // Film searches often leave the director out.
-      return theirs === author || (kind === "movie" && (!author || !theirs));
+      return theirs === author || (film && (!author || !theirs));
     });
   }
 
@@ -298,16 +306,88 @@ export class Library {
   async addCopy(file: TFile, by = 1, labels: Label[] = []): Promise<number> {
     let n = 1;
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
-      n = Math.max(1, copiesOf(fm) + by);
-      if (n > 1) fm.copies = n;
-      else delete fm.copies;
+      if (by < 0) n = removeCopy(fm, slotsOf(fm));
+      else {
+        n = slotsOf(fm) + by;
+        fm.copies = n;
+      }
       // It may stand somewhere else than the first one, so both places are kept.
       for (const [k, v] of Object.entries(labelProps(labels))) {
+        // What this one cost says nothing about the others.
+        const paid = parseKey(k);
+        if (paid) {
+          fm[keyFor(paid.field, n)] = v;
+          continue;
+        }
         const have = [fm[k]].flat().filter((x) => x !== null && x !== undefined && x !== "");
         if (!have.some((x) => String(x) === String(v))) fm[k] = have.length ? [...have, v] : v;
       }
     });
     return n;
+  }
+
+  /** Writes what was paid for each copy, and how many there are. */
+  async savePurchases(file: TFile, all: (Purchase & { photo?: ArrayBuffer })[]): Promise<void> {
+    const ready: Purchase[] = [];
+    for (const { price, currency, bought, bill, photo } of all) {
+      ready.push({ price, currency, bought, bill: photo ? link(await this.writePicture(this.bills, `${shortName(this.title(file))} ${crypto.randomUUID().slice(0, 8)}.jpg`, photo)) : bill });
+    }
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => writePurchases(fm, ready));
+  }
+
+  /** Names of the photos of bills that notes have, but this device doesn't. An older version kept them as they were sent. */
+  async missingBills(): Promise<string[]> {
+    const names = new Set<string>();
+    for (const { path, props } of this.entries()) {
+      const bills = Object.entries(props).filter(([k, v]) => typeof v === "string" && parseKey(k)?.field === "bill") as [string, string][];
+      if (bills.some(([, v]) => v.startsWith(BILL))) {
+        const file = this.app.vault.getFileByPath(path);
+        if (file) await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+          for (const { key, name } of sentPictures(fm)) if (key !== "cover") fm[key] = link(`${this.bills}/${name}`);
+        });
+      }
+      for (const [, v] of bills) {
+        const at = v.replace(/^!?\[\[|(\|.*)?\]\]$/g, "");
+        const name = coverName(v.startsWith(BILL) ? v.slice(BILL.length) : at.startsWith(`${this.bills}/`) ? at.slice(this.bills.length + 1) : "");
+        if (name && !this.app.vault.getFileByPath(`${this.bills}/${name}`)) names.add(name);
+      }
+    }
+    return [...names];
+  }
+
+  billFile(bill: string | undefined, from: TFile): TFile | null {
+    if (!bill) return null;
+    const name = bill.startsWith(BILL) ? coverName(bill.slice(BILL.length)) : null;
+    return this.linked(name ? `${this.bills}/${name}` : bill, from);
+  }
+  billSrc(bill: string | undefined, from: TFile): string | null {
+    const file = this.billFile(bill, from);
+    return file && this.app.vault.getResourcePath(file);
+  }
+
+  /** How far it was read or watched. Starting and reaching the end change the status as well. */
+  async setProgress(file: TFile, at: number): Promise<void> {
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      const { statuses, doing, done } = KIND[toKind(fm.type) ?? "book"];
+      const total = reachOf(fm)?.total ?? 0;
+      fm.progress = at;
+      if (total && at >= total) {
+        fm.status = done;
+        fm.finished ||= today();
+      } else if (at > 0 && (!fm.status || fm.status === statuses[0])) {
+        fm.status = doing;
+        fm.started ||= today();
+      }
+    });
+  }
+
+  /** Which volumes, issues or seasons of a series are there. */
+  async setOwned(file: TFile, change: (have: Set<number>) => Set<number>): Promise<void> {
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      const now = toRanges(change(parseRanges(fm.owned)));
+      if (now) fm.owned = now;
+      else delete fm.owned;
+    });
   }
 
   /** Links files, such as an e-book, to a note. The files themselves stay as they are. */
@@ -425,7 +505,16 @@ export class Library {
   private async complete(file: TFile, item: Incoming, how: Clash): Promise<BringResult> {
     const title = this.title(file);
     if (how === "skip") return { state: "same", file, title };
-    if (how === "copy") return { state: "changed", file, title: `${title} (${await this.addCopy(file, copiesOf(item.props))} copies)` };
+    if (how === "copy") {
+      const n = await this.addCopy(file, copiesOf(item.props));
+      await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+        for (const [k, v] of Object.entries(item.props)) {
+          const paid = parseKey(k);
+          if (paid) fm[keyFor(paid.field, n - copiesOf(item.props) + paid.copy)] = v;
+        }
+      });
+      return { state: "changed", file, title: `${title} (${n} copies)` };
+    }
     const before = await this.app.vault.read(file);
     const picture = item.picture && (how === "update" || !splitNote(before).props.cover) ? await this.saveImage(item.picture.slice().buffer as ArrayBuffer, title) : undefined;
     await this.app.vault.process(file, (note) => {
@@ -485,15 +574,19 @@ export class Library {
   /** Looks something up again and fills in what its note is missing. Returns how many properties were added. */
   async refresh(file: TFile): Promise<number> {
     const before = this.props(file) ?? {};
-    const code = codeIn(before, toKind(before.type) ?? "book");
-    if (!code) throw new Error("This one has no ISBN or barcode to look up");
-    const { book } = await lookupCode(code, this.lookup());
+    const kind = toKind(before.type) ?? "book";
+    const code = codeIn(before, kind);
+    const again = code ? null : await byUrl(before.url, kind, this.lookup());
+    if (!code && !again) throw new Error("This one has no ISBN or barcode to look up, and its link isn't from a source");
+    const book = again ?? (await lookupCode(code as string, this.lookup())).book;
     if (!book.title) throw new Error("No source knows this one");
     const cover = before.cover ? undefined : await this.saveCover(book);
     let added = 0;
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
       for (const [k, v] of Object.entries(compact(itemProps(book, cover) as unknown as BookData))) {
-        if (fm[k] === undefined || fm[k] === null || fm[k] === "") {
+        // A series that goes on gets longer.
+        const grown = again && GROWS.includes(k) && JSON.stringify(fm[k]) !== JSON.stringify(v);
+        if (grown || fm[k] === undefined || fm[k] === null || fm[k] === "") {
           fm[k] = v;
           added++;
         }
@@ -509,7 +602,8 @@ export class Library {
       if (status === doing && !fm.started) fm.started = today();
       if (status === done) {
         if (!fm.finished) fm.finished = today();
-        if (typeof fm.pages === "number") fm.progress = fm.pages;
+        const total = reachOf(fm)?.total;
+        if (total) fm.progress = total;
       }
     });
   }
@@ -521,7 +615,10 @@ export class Library {
     const text = (k: string) => (typeof p[k] === "string" || typeof p[k] === "number" ? String(p[k]) : undefined);
     const many = (k: string) => (Array.isArray(p[k]) ? (p[k] as unknown[]).map(String) : text(k) ? [text(k) as string] : undefined);
     const number = (k: string) => Number(p[k]) || undefined;
+    const lengths = many("episodesPerSeason")?.flatMap((x) => x.split(",")).map(Number).filter((n) => n > 0);
     return {
+      series: many("series")?.join(", "), volume: number("volume"), volumes: number("volumes"), issues: number("issues"), chapters: number("chapters"),
+      seasons: number("seasons"), episodes: number("episodes"), episodesPerSeason: lengths?.length ? lengths : undefined,
       source: "", kind, title: this.title(file), subtitle: text("subtitle"), originalTitle: text("originalTitle"), authors: creators(p, kind),
       translators: many("translators"), cast: many("cast"), publisher: text(KIND[kind].maker), year: number("year"), pages: number("pages"),
       minutes: number("minutes"), format: text("format"), discs: number("discs"), edition: text("edition"), big: typeof p.big === "boolean" ? p.big : undefined,
@@ -533,8 +630,18 @@ export class Library {
   async edit(file: TFile, book: BookData, image?: Picture | null): Promise<void> {
     const cover = image ? await this.saveImage(image, book.title ?? "") : undefined;
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      const [was, now] = [toKind(fm.type) ?? "book", book.kind ?? "book"];
+      if (was !== now) {
+        const old = KIND[was];
+        const at = [old.statuses[0], old.doing, old.done, "dropped"].indexOf(String(fm.status));
+        const { statuses, doing, done } = KIND[now];
+        if (at >= 0) fm.status = [statuses[0], doing, done, "dropped"][at] ?? statuses[0];
+        fm.type = now;
+        delete fm[old.creator];
+        delete fm[old.maker];
+      }
       for (const [k, v] of Object.entries(itemProps(book, cover))) {
-        if (k === "type" || k === "added" || (k === "cover" && image === undefined)) continue;
+        if (k === "type" || k === "added" || (k === "cover" && image === undefined) || (v !== undefined && !Array.isArray(v) && String(fm[k]) === String(v))) continue;
         if (v === undefined || v === "" || (Array.isArray(v) && !v.length)) delete fm[k];
         else fm[k] = v;
       }
@@ -573,6 +680,12 @@ export class Library {
     await this.ensureFolder(this.templates);
     if (fresh) for (const [name, text] of Object.entries(STARTER_TEMPLATES)) await this.createMissing(`${this.templates}/${name}.md`, () => vault.create(`${this.templates}/${name}.md`, text));
     await this.createMissing(this.basePath, () => vault.create(this.basePath, baseFile(this.folder)));
+  }
+
+  /** For a library that an older version made: its shelf wouldn't show the new kinds. */
+  async widen(): Promise<void> {
+    const file = this.app.vault.getFileByPath(this.basePath);
+    if (file && widenBase(await this.app.vault.read(file)) !== (await this.app.vault.read(file))) await this.app.vault.process(file, widenBase);
   }
 
   private async ensureFolder(path: string): Promise<void> {
@@ -616,7 +729,7 @@ export class Library {
         const res = await request({ url }, 15_000);
         const ext = res.status < 400 ? imageType(res.arrayBuffer) : null;
         if (!ext) continue;
-        return coverLink(await this.writeCover(`${codeOf(book) ?? `${shortName(book.title ?? "")} ${own.slice(0, 8)}`}.${ext}`, res.arrayBuffer));
+        return link(await this.writeCover(`${codeOf(book) ?? `${shortName(book.title ?? "")} ${own.slice(0, 8)}`}.${ext}`, res.arrayBuffer));
       } catch {
         unreachable ??= url; // Try the next source's cover.
       }
@@ -628,13 +741,16 @@ export class Library {
   /** Saves a cover the user chose, always as a new file, so the other device can tell it from the old one. */
   private async saveImage(image: Picture, title: string): Promise<string> {
     if (typeof image === "string") return (await this.saveCover({ source: "", title, cover: image }, crypto.randomUUID())) ?? image;
-    return coverLink(await this.writeCover(`${shortName(title)} ${crypto.randomUUID().slice(0, 8)}.jpg`, image));
+    return link(await this.writeCover(`${shortName(title)} ${crypto.randomUUID().slice(0, 8)}.jpg`, image));
   }
 
+  writeCover(name: string, data: ArrayBuffer, bill = false): Promise<string> {
+    return this.writePicture(bill ? this.bills : this.covers, name, data);
+  }
   /** Never replaces an image that is already there. */
-  async writeCover(name: string, data: ArrayBuffer): Promise<string> {
-    const path = `${this.covers}/${name}`;
-    await this.ensureFolder(this.covers);
+  private async writePicture(folder: string, name: string, data: ArrayBuffer): Promise<string> {
+    const path = `${folder}/${name}`;
+    await this.ensureFolder(folder);
     await this.createMissing(path, () => this.app.vault.createBinary(path, data));
     return path;
   }
@@ -699,9 +815,10 @@ export class Library {
 
   private toRecord(id: string, file: TFile, note: string): BookRecord {
     const { props, body } = splitNote(note);
-    if (typeof props.cover === "string") {
-      const local = props.cover.match(/^!?\[\[(.+?)(\|.*)?\]\]$/)?.[1];
-      if (local?.startsWith(`${this.covers}/`)) props.cover = COVER + local.slice(this.covers.length + 1);
+    for (const [k, v] of Object.entries(props)) {
+      const [folder, sign] = k === "cover" ? [this.covers, COVER] : parseKey(k)?.field === "bill" ? [this.bills, BILL] : [];
+      const local = folder && typeof v === "string" ? v.match(/^!?\[\[(.+?)(\|.*)?\]\]$/)?.[1] : undefined;
+      if (local?.startsWith(`${folder}/`)) props[k] = (sign as string) + local.slice((folder as string).length + 1);
     }
     return { id, name: file.basename, props, body, mtime: file.stat.mtime };
   }
@@ -717,9 +834,9 @@ export class Library {
 
   /**
    * Saves a synced book. `combine` gets the note as it is at that very moment, so nothing typed meanwhile is lost.
-   * `was` is the id it had before, if it changed. Also returns the name of a cover that is missing here.
+   * `was` is the id it had before, if it changed. Also returns the pictures that are missing here.
    */
-  async save(theirs: BookRecord, combine: (mine: BookRecord) => BookRecord, was?: string): Promise<{ saved: BookRecord; changed: boolean; missing: string | null }> {
+  async save(theirs: BookRecord, combine: (mine: BookRecord) => BookRecord, was?: string): Promise<{ saved: BookRecord; changed: boolean; missing: Sent[] }> {
     const existing = () => this.books().get(theirs.id) ?? (was ? this.books().get(was) : undefined);
     const file = existing() ?? (await this.make(existing, toKind(theirs.props.type) ?? "book", theirs.name, undefined, joinNote(this.localProps(theirs), theirs.body))).old;
     let saved = theirs;
@@ -735,14 +852,14 @@ export class Library {
       if (old && id && old !== id) this.renamed.set(file, { old, id });
     }
     this.changed();
-    const name = sentCover(saved.props);
-    const missing = changed && name && !(await this.app.vault.adapter.exists(`${this.covers}/${name}`)) ? name : null;
+    const missing: Sent[] = [];
+    if (changed) for (const p of sentPictures(saved.props)) if (!(await this.app.vault.adapter.exists(`${p.bill ? this.bills : this.covers}/${p.name}`))) missing.push(p);
     return { saved, changed, missing };
   }
 
   private localProps(props: BookRecord): Props {
-    const name = sentCover(props.props);
-    return name ? { ...props.props, cover: coverLink(`${this.covers}/${name}`) } : props.props;
+    const here = sentPictures(props.props).map((p) => [p.key, link(`${p.bill ? this.bills : this.covers}/${p.name}`)]);
+    return here.length ? { ...props.props, ...(Object.fromEntries(here) as Props) } : props.props;
   }
 
   /** Whether a note is still there but can't be recognised, for example because its properties have a typing mistake. */
@@ -756,19 +873,32 @@ export class Library {
     this.changed();
   }
 
-  async readCover(name: string): Promise<ArrayBuffer | null> {
-    const file = coverName(name) && this.app.vault.getFileByPath(`${this.covers}/${name}`);
+  async readCover(name: string, bill = false): Promise<ArrayBuffer | null> {
+    const file = coverName(name) && this.app.vault.getFileByPath(`${bill ? this.bills : this.covers}/${name}`);
     return file ? this.app.vault.readBinary(file) : null;
   }
 }
 
+const GROWS = ["volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason"];
+
 /** An image, or the web address of one. */
 export type Picture = ArrayBuffer | string;
 
-const coverLink = (path: string) => `[[${path}]]`;
+const link = (path: string) => `[[${path}]]`;
 const shortName = (title: string) => safeName(title).slice(0, 60).trim();
-const sentCover = (props: Props): string | null =>
-  typeof props.cover === "string" && props.cover.startsWith(COVER) ? coverName(props.cover.slice(COVER.length)) : null;
+/** A picture that a note from another device has. */
+interface Sent {
+  key: string;
+  name: string;
+  bill: boolean;
+}
+const sentPictures = (props: Props): Sent[] =>
+  Object.entries(props).flatMap(([key, v]) => {
+    const bill = parseKey(key)?.field === "bill";
+    const sign = key === "cover" ? COVER : bill ? BILL : null;
+    const name = sign && typeof v === "string" && v.startsWith(sign) ? coverName(v.slice(sign.length)) : null;
+    return name ? [{ key, name, bill }] : [];
+  });
 
 /** Only a plain image file name, never a path. */
 export const coverName = (s: unknown): string | null =>
@@ -806,16 +936,27 @@ const safeDecode = (s: string): string => {
   }
 };
 
+/** Library.base as it was made, or changed, before there were more than three kinds. Everything else in it stays. */
+export function widenBase(text: string): string {
+  if (text.includes('"manga"')) return text;
+  const more = KINDS.filter((k) => !["book", "movie", "music"].includes(k));
+  let out = text.replace(/^([ \t]*- )note\.type == "movie"\n\1note\.type == "music"\n/m, (all, dash: string) => all + more.map((k) => `${dash}note.type == "${k}"\n`).join(""));
+  if (out === text) return text;
+  const views = more.map(shelf).join("");
+  const table = out.search(/^ {2}- type: table$/m);
+  if (table > 0) out = out.slice(0, table) + views + out.slice(table);
+  return out.replace("[note.authors, note.directors, note.artists]", BY).replace('read: if(pages, (progress / pages * 100).round() + "%", "")', READ);
+}
+const BY = "[note.authors, note.directors, note.creators, note.artists]";
+const READ = 'read: if(episodes, progress + " / " + episodes, if(pages, (progress / pages * 100).round() + "%", ""))';
+
 const baseFile = (folder: string): string => `filters:
   and:
     - file.inFolder(${JSON.stringify(folder)})
     - or:
-        - note.type == "book"
-        - note.type == "movie"
-        - note.type == "music"
-formulas:
-  by: '[note.authors, note.directors, note.artists].flat().filter(value).join(", ")'
-  read: if(pages, (progress / pages * 100).round() + "%", "")
+${KINDS.map((k) => `        - note.type == "${k}"\n`).join("")}formulas:
+  by: '${BY}.flat().filter(value).join(", ")'
+  ${READ}
 properties:
   file.name:
     displayName: Title
@@ -832,7 +973,7 @@ views:
     sort:
       - property: note.added
         direction: DESC
-${shelf("book")}${shelf("movie")}${shelf("music")}  - type: table
+${KINDS.map(shelf).join("")}  - type: table
     name: Everything
     order:
       - file.name
@@ -843,6 +984,8 @@ ${shelf("book")}${shelf("movie")}${shelf("music")}  - type: table
       - note.rating
       - note.year
       - note.format
+      - note.price
+      - note.bought
     sort:
       - property: note.title
         direction: ASC

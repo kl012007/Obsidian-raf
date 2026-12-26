@@ -23,7 +23,7 @@ export interface Offer {
 
 /** The first library, which every device has. */
 export const MAIN = "main";
-export const TEMPLATES: Record<Kind, string> = { book: "Book", movie: "Movie", music: "Album" };
+export const TEMPLATES: Record<Kind, string> = { book: "Book", comic: "Book", manga: "Book", movie: "Movie", series: "Movie", anime: "Movie", music: "Album" };
 
 const isId = (x: unknown): x is string => typeof x === "string" && /^[\p{L}\p{N}-]{1,60}$/u.test(x) && x !== "constructor" && x !== "prototype";
 const cleanName = (x: unknown): string => (typeof x === "string" ? x.replace(/\s+/g, " ").trim().slice(0, 60) : "");

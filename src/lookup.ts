@@ -1,5 +1,5 @@
 import { BookData, codeOf, fold, isTurkishIsbn, mergeBooks, MergedBook, sameWork, toIsbn13, withCode } from "./book";
-import { Kind, KINDS } from "./kinds";
+import { isPrint, Kind, KIND, KINDS } from "./kinds";
 import { Provider, PROVIDERS, providersOf } from "./providers";
 
 export interface SourceSetting {
@@ -81,7 +81,16 @@ export async function lookupIsbn(isbn: string, opts: LookupOptions): Promise<Loo
   );
   const merged = mergeBooks(results.flatMap((r) => r.result ?? []));
   merged.book.isbn = isbn;
+  const kind = merged.book.title && !merged.book.kind ? kindFrom(results.flatMap((r) => r.result?.genres ?? [])) : undefined;
+  if (kind) merged.book.kind = kind;
   return { ...merged, report };
+}
+
+/** Shops and libraries file manga and comics under names of their own. */
+function kindFrom(genres: string[]): Kind | undefined {
+  const all = genres.map(fold);
+  if (all.some((g) => /\bmang(a|as|alar)\b|\bmanhwa\b|\bmanhua\b/.test(g))) return "manga";
+  return all.some((g) => /^comics\b|^comic$|\bcomic (books?|strips?)\b|\bgraphic novels?\b|\bcizgi roman/.test(g)) ? "comic" : undefined;
 }
 
 /** For films and albums. When a source only knows the name on the box, the others are asked about that name. */
@@ -139,7 +148,7 @@ export interface SearchHit {
 
 export async function searchText(query: string, opts: LookupOptions, kind: Kind = "book"): Promise<{ hits: SearchHit[]; report: SourceReport[] }> {
   const { results, report } = await ask(
-    ranked(opts, kind).filter((p) => p.byText), opts, async (p, key) => (await p.byText?.(query, key, kind)) ?? [], (l) => l.length > 0
+    ranked(opts, kind).filter((p) => p.byText), opts, async (p, key) => ((await p.byText?.(query, key, p.kinds.includes(kind) ? kind : "book")) ?? []).map((b) => (isPrint(kind) && kind !== "book" ? { ...b, kind } : b)), (l) => l.length > 0
   );
   for (const r of results) r.result = dropRepeats(r.result);
   const groups: BookData[][] = [];
@@ -209,9 +218,20 @@ export async function completeHit(hit: SearchHit, opts: LookupOptions, code?: st
   const which = shown ?? detailed.map(codeOf).find((c) => c);
   let book = mergeBooks(detailed.filter((b) => !codeOf(b) || codeOf(b) === which)).book;
   const { book: more } = book.isbn ? await lookupIsbn(book.isbn, opts) : which ? await lookupBarcode(which, opts, false) : { book };
-  if ((more.kind ?? "book") === (book.kind ?? "book")) {
+  if (KIND[more.kind ?? "book"].like === KIND[book.kind ?? "book"].like) {
     // What the user picked keeps its title; the rest follows the ranking.
-    book = { ...mergeBooks([more, book]).book, title: book.title ?? more.title };
+    const kind = book.kind ?? more.kind;
+    book = { ...mergeBooks([more, book]).book, title: book.title ?? more.title, ...(kind ? { kind } : {}) };
   }
   return code ? withCode(book, code) : book;
+}
+
+/** Asks the source that something came from about it again. */
+export async function byUrl(url: unknown, kind: Kind, opts: LookupOptions): Promise<BookData | null> {
+  if (typeof url !== "string") return null;
+  for (const p of providersOf(kind)) {
+    const book = await p.byUrl?.(url, p.key ? opts.keyFor(p.id) : "");
+    if (book?.title) return book;
+  }
+  return null;
 }

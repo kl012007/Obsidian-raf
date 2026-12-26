@@ -80,6 +80,8 @@
 
 /* Sizes next to a book's height. Special editions and sets of discs come in bigger cases. */
 .raf-book { --raf-w: 0.667; --raf-h: 1; }
+.raf-comic { --raf-w: 0.65; --raf-h: 0.98; }
+.raf-manga { --raf-w: 0.55; --raf-h: 0.83; }
 .raf-dvd { --raf-w: 0.68; --raf-h: 0.95; }
 .raf-dvd.is-big { --raf-w: 0.8; --raf-h: 1.1; }
 .raf-bluray, .raf-uhd { --raf-w: 0.667; --raf-h: 0.86; }
@@ -164,6 +166,18 @@
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(0, 0, 0, 0.16) 3%, rgba(255, 255, 255, 0.1) 6%, transparent 10%);
   pointer-events: none;
 }
+
+/* Comics are thin and stapled. Manga open from the other side. */
+.raf-comic .raf-face { border-radius: 1px 2px 2px 1px; }
+.raf-comic .raf-face::after {
+  background:
+    linear-gradient(#b9bec6, #b9bec6) 1.2% 24% / 1.2% 6% no-repeat,
+    linear-gradient(#b9bec6, #b9bec6) 1.2% 76% / 1.2% 6% no-repeat,
+    linear-gradient(90deg, rgba(0, 0, 0, 0.14), transparent 5%);
+}
+.raf-manga .raf-face { border-radius: 4px 1px 1px 4px; }
+.raf-manga .raf-insert { padding: 12% 14% 10% 10%; }
+.raf-manga .raf-face::after { background: linear-gradient(270deg, rgba(255, 255, 255, 0.22), rgba(0, 0, 0, 0.16) 3%, rgba(255, 255, 255, 0.1) 6%, transparent 10%); }
 
 /* Film cases: a plastic frame with a sleeve behind it. */
 .raf-dvd .raf-face, .raf-bluray .raf-face, .raf-uhd .raf-face {
@@ -708,8 +722,10 @@ body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .inline-title {
   border-radius: var(--radius-m);
   background: var(--background-modifier-border);
 }
+.raf-tabs { flex-wrap: wrap; }
 .modal .raf-tabs button {
-  flex: 1;
+  flex: 1 0 auto;
+  padding: 0 var(--size-4-2);
   min-height: 34px;
   background: none;
   box-shadow: none;
@@ -1154,3 +1170,42 @@ div.raf-search-hit.is-loading {
 .raf-files button.raf-files-add { gap: 6px; background: none; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-small); }
 .raf-files-add span { display: flex; }
 .raf-files-add svg { width: 15px; height: 15px; }
+
+/* Price, date and bill */
+.raf-card-copies { flex-wrap: wrap; }
+.raf-card button.raf-paid-edit, .raf-card button.raf-paid-bill, .raf-card button.raf-owned-all {
+  gap: 5px;
+  height: auto;
+  padding: 4px 8px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.raf-paid-edit span, .raf-paid-bill span { display: flex; }
+.raf-paid-edit svg, .raf-paid-bill svg { width: 14px; height: 14px; }
+.raf-paid-list { display: flex; flex-direction: column; gap: 2px; font-size: var(--font-ui-small); }
+.raf-paid { display: flex; align-items: center; gap: var(--size-4-2); min-height: 26px; }
+.raf-paid-copy { color: var(--text-muted); }
+.raf-purchase-copy { padding-bottom: var(--size-4-3); }
+.raf-purchase-head { display: flex; align-items: center; justify-content: space-between; min-height: 34px; font-weight: var(--font-semibold); }
+.raf-purchase input.raf-purchase-price { width: 7em; text-align: end; }
+.raf-purchase-bill { width: 44px; height: 56px; border-radius: var(--radius-s); object-fit: cover; }
+.raf-purchase-foot { display: flex; justify-content: space-between; gap: var(--size-4-2); padding-top: var(--size-4-2); }
+.raf-purchase-foot button { gap: 6px; }
+.raf-purchase-foot span { display: flex; }
+
+/* Episodes and volumes */
+.raf-parts { flex-wrap: wrap; gap: var(--size-4-1) var(--size-4-2); }
+.raf-parts-steps { display: flex; align-items: center; gap: var(--size-4-1); }
+.raf-parts input[type="number"] { width: 4.5em; }
+.raf-parts select { height: 30px; }
+.raf-parts-bar { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--interactive-accent) var(--raf-read), var(--background-modifier-border) var(--raf-read)); }
+.raf-owned { margin-top: var(--size-4-2); font-size: var(--font-ui-small); }
+.raf-owned summary { color: var(--text-muted); cursor: pointer; }
+.raf-owned input { width: 100%; margin: var(--size-4-2) 0; }
+.raf-owned-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 220px; overflow-y: auto; }
+.raf-owned-chips button { min-width: 36px; height: 32px; padding: 0 6px; background: none; box-shadow: none; border: 1px solid var(--background-modifier-border); color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.raf-owned-chips button[aria-pressed="true"] { border-color: var(--interactive-accent); background: var(--interactive-accent); color: var(--text-on-accent); }
+.raf-sources summary { cursor: pointer; }
+.raf-sources-names { letter-spacing: normal; text-transform: none; margin-inline-start: var(--size-4-2); color: var(--text-faint); font-weight: normal; }

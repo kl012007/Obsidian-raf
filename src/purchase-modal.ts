@@ -1,0 +1,176 @@
+import { getLanguage, Modal, Notice, Platform, setIcon, Setting, TFile } from "obsidian";
+import { shrink } from "./decode";
+import type RafPlugin from "./main";
+import { codeOfCurrency, day, keyFor, money, parseMoney, Purchase, readPurchase, slotsOf, totals } from "./purchase";
+import type { Props } from "./sync-core";
+
+const CURRENCIES = ["TRY", "EUR", "USD", "GBP", "JPY", "CHF", "CAD", "AUD", "AZN", "RUB"];
+
+/** What the form holds for one copy until it is saved. */
+export interface CopyDraft extends Purchase {
+  /** As it was typed. */
+  text: string;
+  photo?: ArrayBuffer;
+  shown: string | null;
+}
+
+/** The price, date and bill of each copy. */
+export class PurchaseModal extends Modal {
+  private drafts: CopyDraft[];
+  private title: string;
+
+  constructor(private plugin: RafPlugin, private file: TFile) {
+    super(plugin.app);
+    const library = plugin.libraryOf(file);
+    const props = library.props(file) ?? {};
+    this.title = library.title(file);
+    this.drafts = Array.from({ length: slotsOf(props) }, (_, i): CopyDraft => {
+      const p = readPurchase(props, i + 1);
+      const raw = props[keyFor("price", i + 1)];
+      return { ...p, text: p.price !== undefined ? this.typed(p.price) : raw === undefined || raw === null ? "" : String(raw), shown: library.billFile(p.bill, file) ? library.billSrc(p.bill, file) : null };
+    });
+  }
+
+  private typed = (n: number): string => new Intl.NumberFormat(getLanguage(), { useGrouping: false, maximumFractionDigits: 2 }).format(n);
+
+  onOpen(): void {
+    this.modalEl.addClass("raf-purchase");
+    this.setTitle(this.title);
+    this.draw();
+  }
+
+  onClose(): void {
+    this.drafts.forEach((d) => this.release(d));
+    this.contentEl.empty();
+  }
+
+  private release(d: CopyDraft): void {
+    if (d.shown?.startsWith("blob:")) URL.revokeObjectURL(d.shown);
+  }
+
+  private draw(): void {
+    const { contentEl: el, drafts } = this;
+    el.empty();
+    drafts.forEach((d, i) => this.copy(el, d, i));
+    const foot = el.createDiv("raf-purchase-foot");
+    const add = foot.createEl("button", { type: "button" });
+    setIcon(add.createSpan(), "plus");
+    add.createSpan({ text: "Add another copy" });
+    add.addEventListener("click", () => {
+      drafts.push({ text: "", shown: null, currency: drafts.at(-1)?.currency });
+      this.draw();
+    });
+    const save = foot.createEl("button", { cls: "mod-cta", text: "Save", type: "button" });
+    save.addEventListener("click", () => void this.save(save));
+  }
+
+  private copy(el: HTMLElement, d: CopyDraft, i: number): void {
+    const { drafts, plugin } = this;
+    const box = el.createDiv("raf-purchase-copy");
+    const head = box.createDiv("raf-purchase-head");
+    head.createSpan({ text: `Copy ${i + 1}` });
+    if (drafts.length > 1) {
+      const x = head.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": `Remove copy ${i + 1}` } });
+      setIcon(x, "trash-2");
+      x.addEventListener("click", () => {
+        this.release(d);
+        drafts.splice(i, 1);
+        this.draw();
+      });
+    }
+    new Setting(box).setName("Price").addText((t) => {
+      t.setValue(d.text).onChange((v) => (d.text = v));
+      t.inputEl.inputMode = "decimal";
+      t.inputEl.addClass("raf-purchase-price");
+    }).addDropdown((c) => {
+      d.currency ??= plugin.settings.currency;
+      for (const code of new Set([d.currency, plugin.settings.currency, ...CURRENCIES])) c.addOption(code, code);
+      c.setValue(d.currency).onChange((v) => (d.currency = v));
+    });
+    new Setting(box).setName("Date").addText((t) => {
+      t.inputEl.type = "date";
+      t.setValue(d.bought ?? "").onChange((v) => (d.bought = v || undefined));
+    });
+
+    const bill = new Setting(box).setName("Bill");
+    const choose = (label: string, camera: boolean) => {
+      const input = bill.controlEl.createEl("input", { type: "file" });
+      input.accept = "image/*";
+      if (camera) input.setAttribute("capture", "environment");
+      input.hide();
+      input.addEventListener("change", () => void this.take(d, input.files?.[0]));
+      bill.controlEl.createEl("button", { text: label, type: "button" }).addEventListener("click", () => input.click());
+    };
+    if (d.shown) {
+      const img = bill.controlEl.createEl("img", { cls: "raf-purchase-bill", attr: { alt: `Bill of copy ${i + 1}` } });
+      img.src = d.shown;
+    } else if (d.bill) bill.setDesc("The photo isn't on this device yet.");
+    choose(d.shown || d.bill ? "Change" : "Choose a photo", false);
+    if (Platform.isMobile) choose("Take a photo", true);
+    if (d.shown || d.bill) {
+      bill.addExtraButton((b) => b.setIcon("x").setTooltip("Remove the photo").onClick(() => {
+        this.release(d);
+        Object.assign(d, { shown: null, bill: undefined, photo: undefined });
+        this.draw();
+      }));
+    }
+  }
+
+  private async take(d: CopyDraft, file?: File): Promise<void> {
+    if (!file) return;
+    try {
+      // Large enough to read the small print.
+      const small = await shrink(file, 2000);
+      this.release(d);
+      Object.assign(d, { photo: await small.arrayBuffer(), shown: URL.createObjectURL(small) });
+      this.draw();
+    } catch {
+      new Notice("That picture can't be read. Try a JPEG or PNG.");
+    }
+  }
+
+  private async save(button: HTMLButtonElement): Promise<void> {
+    const { drafts, plugin } = this;
+    for (const [i, d] of drafts.entries()) {
+      const paid = parseMoney(d.text);
+      if (d.text.trim() && !paid) return void new Notice(`The price of copy ${i + 1} isn't a number.`);
+      d.price = paid?.price;
+      if (paid?.currency) d.currency = paid.currency;
+    }
+    button.disabled = true;
+    try {
+      await plugin.libraryOf(this.file).savePurchases(this.file, drafts);
+      const last = drafts.filter((d) => d.price !== undefined).at(-1)?.currency;
+      if (last && codeOfCurrency(last) && last !== plugin.settings.currency) await plugin.save({ currency: last });
+      this.close();
+    } catch (e) {
+      new Notice(`Couldn't save it: ${(e as Error).message}`);
+      button.disabled = false;
+    }
+  }
+}
+
+/** On an item's page: a line for each copy that something is known about. */
+export function drawPurchases(el: HTMLElement, plugin: RafPlugin, file: TFile, props: Props): void {
+  const library = plugin.libraryOf(file);
+  const language = getLanguage();
+  const n = slotsOf(props);
+  for (let i = 1; i <= n; i++) {
+    const p = readPurchase(props, i);
+    const facts = [p.price !== undefined ? money(p.price, p.currency, language) : "", p.bought ? day(p.bought, language) : ""].filter(Boolean).join(" · ");
+    if (n < 2 && !facts && !p.bill) continue;
+    const row = el.createDiv("raf-paid");
+    if (n > 1) row.createSpan({ cls: "raf-paid-copy", text: `Copy ${i}` });
+    row.createSpan({ text: facts || (p.bill ? "" : "Nothing noted") });
+    const bill = library.billFile(p.bill, file);
+    if (!p.bill) continue;
+    const b = row.createEl("button", { cls: "raf-paid-bill", attr: { "aria-label": n > 1 ? `Bill of copy ${i}` : "Bill" } });
+    setIcon(b.createSpan(), "receipt");
+    b.createSpan({ text: bill ? "Bill" : "Bill isn't on this device" });
+    b.disabled = !bill;
+    if (bill) b.addEventListener("click", () => void plugin.app.workspace.getLeaf("tab").openFile(bill));
+  }
+  const sum = totals(props);
+  const paid = Array.from({ length: n }, (_, i) => readPurchase(props, i + 1).price).filter((x) => x !== undefined).length;
+  if (paid > 1) el.createDiv({ cls: "raf-card-facts", text: `${[...sum].map(([c, x]) => money(x, c || undefined, language)).join(" + ")} in total` });
+}
