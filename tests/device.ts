@@ -1,0 +1,216 @@
+import { vi } from "vitest";
+import { bookId, Library } from "../src/library";
+import { RafSettings, readSettings } from "../src/settings-data";
+import { Sync } from "../src/sync";
+import { joinNote, splitNote } from "../src/template";
+import { getFrontMatterInfo, parseYaml, TAbstractFile, TFile, TFolder } from "./obsidian";
+
+type Data = string | ArrayBuffer;
+
+/** A vault in memory. Like the real one, it reads a note's properties a moment after the note changed. */
+export class Vault {
+  files = new Map<string, { file: TFile; data: Data }>();
+  folders = new Set<string>();
+  cache = new Map<TFile, { frontmatter?: Record<string, unknown> }>();
+  onChanged = (_: TFile): void => {};
+  onRenamed = (_: TFile): void => {};
+  onDeleted = (_: TFile, __: { frontmatter?: Record<string, unknown> } | null): void => {};
+
+  adapter = { exists: async (p: string) => this.files.has(p) || this.folders.has(p) };
+  getMarkdownFiles = () => [...this.files.values()].map((f) => f.file).filter((f) => f.extension === "md");
+  getAllLoadedFiles = (): TAbstractFile[] => [...this.files.values()].map((f) => f.file);
+  getFileByPath = (p: string) => this.files.get(p)?.file ?? null;
+  getAbstractFileByPath(p: string): TAbstractFile | null {
+    if (!this.folders.has(p)) return this.getFileByPath(p);
+    const folder = new TFolder(p);
+    folder.children = this.getAllLoadedFiles().filter((f) => f.path.slice(0, f.path.lastIndexOf("/")) === p);
+    return folder;
+  }
+  createFolder = async (p: string) => void this.folders.add(p);
+  create = async (path: string, data: Data): Promise<TFile> => {
+    if (this.files.has(path)) throw new Error("File already exists");
+    if (!this.folders.has(path.slice(0, path.lastIndexOf("/")))) throw new Error(`No folder for ${path}`);
+    const file = new TFile(path);
+    this.files.set(path, { file, data });
+    this.touched(file);
+    return file;
+  };
+  createBinary = this.create;
+  read = async (f: TFile) => {
+    const hit = this.files.get(f.path);
+    if (!hit) throw new Error("File is gone");
+    return hit.data as string;
+  };
+  cachedRead = this.read;
+  readBinary = async (f: TFile) => this.files.get(f.path)!.data as ArrayBuffer;
+  process = async (f: TFile, change: (s: string) => string) => {
+    const hit = this.files.get(f.path);
+    if (!hit) throw new Error("File is gone");
+    const next = change(hit.data as string);
+    if (next !== hit.data) {
+      hit.data = next;
+      this.touched(f);
+    }
+    return next;
+  };
+  trash = async (f: TFile) => {
+    this.files.delete(f.path);
+    const before = this.cache.get(f) ?? null;
+    this.cache.delete(f);
+    this.onDeleted(f, before);
+  };
+
+  rename(f: TFile, to: string): void {
+    const hit = this.files.get(f.path)!;
+    this.files.delete(f.path);
+    f.path = to;
+    this.files.set(to, hit);
+    this.onRenamed(f);
+  }
+
+  private touched(file: TFile): void {
+    file.stat.mtime = Date.now();
+    if (file.extension !== "md") return;
+    window.setTimeout(() => this.index(file), 5);
+  }
+
+  index(file: TFile): void {
+    const hit = this.files.get(file.path);
+    if (hit?.file !== file) return;
+    let frontmatter: Record<string, unknown> | undefined;
+    try {
+      frontmatter = (parseYaml(getFrontMatterInfo(hit.data as string).frontmatter) as Record<string, unknown>) ?? undefined;
+    } catch {
+      // As in Obsidian, a note with broken properties has none.
+    }
+    this.cache.set(file, { frontmatter });
+    this.onChanged(file);
+  }
+}
+
+interface Channel {
+  send(data: unknown): void;
+  onMessage(cb: (data: unknown) => void): () => void;
+  onStatus(cb: (connected: boolean, name: string | null) => void): () => void;
+}
+
+/** LAN Link between two devices. `lose` decides which messages never arrive. */
+export class Link {
+  connected = false;
+  lose: (m: any, from: number) => boolean = () => false;
+  sent: { from: number; m: any }[] = [];
+  private messages = [new Set<(d: unknown) => void>(), new Set<(d: unknown) => void>()];
+  private statuses = [new Set<(c: boolean, n: string | null) => void>(), new Set<(c: boolean, n: string | null) => void>()];
+
+  set(connected: boolean): void {
+    this.connected = connected;
+    for (const i of [0, 1]) this.statuses[i].forEach((cb) => cb(connected, connected ? `Device ${1 - i}` : null));
+  }
+  /** Pretends that device `from` sent something. */
+  inject(from: number, m: unknown): void {
+    const text = JSON.stringify(m);
+    window.setTimeout(() => this.connected && this.messages[1 - from].forEach((cb) => cb(JSON.parse(text))), 10);
+  }
+  end(i: number): Channel {
+    const on = <T>(set: Set<T>, cb: T) => (set.add(cb), () => void set.delete(cb));
+    return {
+      send: (m: any) => {
+        if (!this.connected) throw new Error("LAN Link is not connected");
+        if (new TextEncoder().encode(JSON.stringify(m)).length > 60 * 1024) throw new Error("Message is over 60 KB");
+        this.sent.push({ from: i, m });
+        if (!this.lose(m, i)) this.inject(i, m);
+      },
+      onMessage: (cb) => on(this.messages[i], cb),
+      onStatus: (cb) => {
+        cb(this.connected, this.connected ? `Device ${1 - i}` : null);
+        return on(this.statuses[i], cb);
+      },
+    };
+  }
+}
+
+/** The real library and sync, wired to a vault as main.ts does it. */
+export class Device {
+  vault = new Vault();
+  library: Library;
+  sync!: Sync;
+  settings: RafSettings;
+  openScanner = vi.fn();
+  openSearch = vi.fn();
+  private app: any;
+  private plugin: any;
+  private withLink: object;
+  private storage = new Map<string, string>();
+
+  constructor(link: Link | null, side: number, settings: Partial<RafSettings> = {}) {
+    this.settings = readSettings({ downloadCovers: false, syncDeletions: true, ...settings });
+    const { vault } = this;
+    this.app = {
+      vault,
+      metadataCache: { getFileCache: (f: TFile) => vault.cache.get(f) ?? null, getFirstLinkpathDest: (p: string) => vault.getFileByPath(p) },
+      fileManager: {
+        trashFile: vault.trash,
+        processFrontMatter: async (f: TFile, change: (fm: Record<string, unknown>) => void) =>
+          void (await vault.process(f, (note) => {
+            const { props, body } = splitNote(note);
+            change(props);
+            return joinNote(props, body);
+          })),
+      },
+      loadLocalStorage: (k: string) => JSON.parse(this.storage.get(k) ?? "null"),
+      saveLocalStorage: (k: string, v: unknown) => void (v === null ? this.storage.delete(k) : this.storage.set(k, JSON.stringify(v))),
+      plugins: { plugins: link ? { "lan-link": { api: { version: 1, open() {}, channel: () => link.end(side) } } } : {} },
+    };
+    this.withLink = this.app.plugins.plugins;
+    this.library = new Library(this.app, () => this.settings, () => ({ sources: { book: [], movie: [], music: [] }, smartTurkish: true, keyFor: () => "" }));
+    this.plugin = { manifest: { id: "raf" }, settings: this.settings, library: this.library, openScanner: this.openScanner, openSearch: this.openSearch };
+    vault.onChanged = (f) => {
+      if (!this.library.owns(f)) return;
+      this.library.changed();
+      this.sync.bookChanged(f);
+    };
+    vault.onRenamed = (f) => {
+      this.library.changed();
+      if (this.library.owns(f)) this.sync.bookChanged(f);
+      else this.sync.bookLeft(f);
+    };
+    vault.onDeleted = (f, before) => {
+      if (!this.library.owns(f)) return;
+      this.library.changed();
+      const id = bookId(before?.frontmatter);
+      if (id && !this.library.books().has(id)) this.sync.bookDeleted(id);
+    };
+    this.start();
+  }
+
+  /** Starts the plugin, again if it was running. What it stored stays. */
+  start(): void {
+    this.sync?.flush();
+    this.sync?.detach();
+    this.sync = new Sync(this.app, this.plugin);
+    this.sync.attach();
+  }
+
+  notes(): string[] {
+    return this.vault.getMarkdownFiles().filter((f) => this.library.owns(f)).map((f) => f.path).sort();
+  }
+  text(path: string): string | undefined {
+    return this.vault.files.get(path)?.data as string | undefined;
+  }
+  async write(path: string, text: string): Promise<void> {
+    this.vault.folders.add(path.slice(0, path.lastIndexOf("/")));
+    const file = this.vault.getFileByPath(path);
+    if (file) await this.vault.process(file, () => text);
+    else this.vault.index(await this.vault.create(path, text));
+  }
+  /** Turns the LAN Link plugin off or on, with a restart. */
+  lanLink(on: boolean): void {
+    this.app.plugins.plugins = on ? this.withLink : {};
+    this.start();
+  }
+  async remove(path: string): Promise<void> {
+    await this.vault.trash(this.vault.getFileByPath(path)!);
+  }
+}
+
+export const wait = (ms = 20_000): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
