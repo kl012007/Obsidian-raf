@@ -1226,3 +1226,120 @@ div.raf-search-hit.is-loading {
 .raf-copy-own input { flex: 1; min-width: 0; }
 .setting-item.raf-copy-setting { flex-direction: column; align-items: stretch; gap: var(--size-4-2); }
 .modal.raf-find > .modal-content > .raf-copy-tags { padding: var(--size-4-2) 0; }
+
+/* Inventories */
+.raf-copies.is-out { background: var(--color-red); }
+.raf-price {
+  position: absolute;
+  z-index: 2;
+  bottom: 5%;
+  left: 5%;
+  max-width: 90%;
+  padding: 1px 7px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.raf-goods { display: flex; flex-wrap: wrap; gap: var(--size-4-3) var(--size-4-5); margin: var(--size-4-2) 0; }
+.raf-goods-value { display: flex; align-items: center; gap: 4px; }
+.raf-goods-value input[type="number"] { width: 4.2em; text-align: center; }
+.raf-goods-value input[type="text"] { width: 5.5em; text-align: end; }
+.raf-goods-value input.is-wrong { color: var(--text-error); }
+.raf-goods-value button.clickable-icon { padding: 4px; }
+.raf-card button.raf-goods-sell { align-self: flex-start; width: auto; gap: 6px; }
+.raf-goods-sell span { display: flex; }
+.raf-goods-sell svg { width: 16px; height: 16px; }
+
+/* An order that is taken */
+.raf-order-said:not(:empty) { display: flex; align-items: center; gap: var(--size-4-2); margin-bottom: var(--size-4-3); padding: var(--size-4-2) var(--size-4-3); border-radius: var(--radius-m); background: rgba(var(--color-green-rgb), 0.15); }
+.raf-order-said span { display: flex; }
+.raf-order-said .svg-icon { color: var(--color-green); }
+.modal .raf-order-said button { width: auto; margin-inline-start: auto; }
+.raf-order-find { display: flex; gap: var(--size-4-2); }
+.raf-order-find input { flex: 1; min-width: 0; }
+.modal .raf-order-find button { flex: none; width: auto; gap: 6px; }
+.raf-order-find button span { display: flex; }
+.raf-order-hits:not(:empty) { margin-top: var(--size-4-1); }
+.raf-order-hits .raf-item { --raf-size: 52px; }
+.modal .raf-order-hits button.raf-search-hit { min-height: 60px; }
+.raf-order-lines { margin: var(--size-4-3) 0 var(--size-4-1); }
+.raf-order-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 6em 6.5em;
+  align-items: center;
+  gap: var(--size-4-1) var(--size-4-3);
+  padding: var(--size-4-2) 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.raf-order-name .raf-search-meta { font-size: var(--font-ui-smaller); }
+.raf-order-name .is-wrong, .raf-order-due.is-wrong, .raf-order-sums .is-wrong { color: var(--text-error); }
+.raf-order-steps { display: flex; align-items: center; }
+.raf-order-steps input { width: 3.2em; text-align: center; }
+.raf-order-steps button.clickable-icon { width: 34px; height: 34px; }
+.raf-order-line input.raf-order-price { width: 100%; text-align: end; }
+.raf-order-sum { text-align: end; font-variant-numeric: tabular-nums; }
+.raf-order-sums { display: grid; gap: 2px; margin-inline-start: auto; width: min(100%, 17em); font-variant-numeric: tabular-nums; }
+.raf-order-sums > div { display: flex; justify-content: space-between; gap: var(--size-4-3); color: var(--text-muted); font-size: var(--font-ui-small); }
+.raf-order-sums > .is-total { color: var(--text-normal); font-size: 1.25em; font-weight: var(--font-semibold); }
+.raf-order-pay { margin: var(--size-4-4) 0 var(--size-4-2); }
+.raf-order-head { margin-bottom: var(--size-4-2); font-weight: var(--font-semibold); }
+.raf-order-methods { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--size-4-2); margin-bottom: var(--size-4-1); }
+.raf-order-method { display: grid; gap: 4px; }
+.modal .raf-order-method > button { width: 100%; padding: 0 4px; }
+.modal .raf-order-method > input { width: 100%; min-width: 0; text-align: end; }
+.raf-order-due { min-height: 1.6em; margin-top: var(--size-4-2); font-weight: var(--font-semibold); }
+.raf-order .raf-purchase-foot { padding-top: var(--size-4-3); }
+.is-phone .raf-order-line { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); }
+.is-phone .raf-order-name { grid-column: 1 / -1; }
+.is-phone .raf-order-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.is-phone .modal .raf-order .setting-item-control input { width: 100%; }
+
+/* A saved one */
+.raf-card.raf-receipt { display: block; max-width: 32em; padding: var(--size-4-4); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-l); }
+.raf-receipt-head { display: flex; align-items: flex-start; gap: var(--size-4-2); }
+.raf-receipt-head > div { flex: 1; min-width: 0; }
+.raf-receipt-head .raf-tag { flex: none; margin-top: 4px; }
+.raf-receipt-lines { margin: var(--size-4-3) 0; border-block: 1px dashed var(--background-modifier-border); padding: var(--size-4-2) 0; }
+.raf-receipt-lines > div { display: flex; justify-content: space-between; gap: var(--size-4-3); padding: 4px 0; font-variant-numeric: tabular-nums; }
+.raf-receipt.is-cancelled .raf-receipt-lines, .raf-receipt.is-cancelled .raf-order-sums { opacity: 0.5; text-decoration: line-through; }
+
+/* All of them */
+.raf-orders-stats { display: flex; flex-wrap: wrap; align-items: end; gap: var(--size-4-3) var(--size-4-6); margin: var(--size-4-5) 0 var(--size-4-3); }
+.raf-orders-stats .is-main .raf-stat-n { font-size: 2.6em; }
+.raf-orders input.raf-orders-find { width: 100%; max-width: 26em; margin-top: var(--size-4-3); }
+.raf-orders-list { max-width: 60em; }
+.raf-orders-day { margin: var(--size-4-4) 0 var(--size-4-1); color: var(--text-muted); font-size: var(--font-ui-small); font-weight: var(--font-semibold); }
+.raf-orders button.raf-orders-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--size-4-3);
+  width: 100%;
+  height: auto;
+  padding: var(--size-4-2);
+  border-radius: 0;
+  border-top: 1px solid var(--background-modifier-border);
+  background: none;
+  box-shadow: none;
+  text-align: start;
+  white-space: normal;
+}
+.raf-orders button.raf-orders-row:hover { background: var(--background-modifier-hover); }
+.raf-orders-time { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.raf-orders-total { flex: none; font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
+.raf-orders-row.is-cancelled .raf-search-title, .raf-orders-row.is-cancelled .raf-orders-total { color: var(--text-faint); text-decoration: line-through; }
+.raf-order-line input.raf-order-price, .raf-goods-value input { padding-inline: 8px; }
+.is-phone .raf-order .raf-order-sums { width: 100%; }
+.raf-card:has(> .raf-goods-wide) { flex-wrap: wrap; }
+.raf-card:has(> .raf-goods-wide) .raf-card-main { flex: 1 1 0; min-width: 8em; }
+.raf-goods-wide { display: grid; gap: var(--size-4-2); width: 100%; }
+.raf-goods-wide .raf-goods { display: grid; grid-template-columns: 1fr 1fr; }
+.raf-card .raf-goods-wide button.raf-goods-sell { width: 100%; }

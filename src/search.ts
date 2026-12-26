@@ -19,7 +19,7 @@ export class SearchModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("raf-search");
-    this.setTitle("Add to your shelf");
+    this.setTitle(this.plugin.library.inventory ? "Add to your inventory" : "Add to your shelf");
     libraryPicker(this.contentEl, this.plugin, () => {
       this.query = input.value.trim();
       this.template = undefined;
@@ -113,7 +113,7 @@ export class SearchModal extends Modal {
     text.createDiv({ cls: "raf-search-title", text: b.title });
     text.createDiv({ cls: "raf-search-meta", text: [b.authors?.join(", "), b.publisher, b.year, b.whole && b.kind === "comic" ? b.language : "", b.whole && b.volumes ? `${b.volumes} volumes` : "", b.whole && b.issues ? `${b.issues} issues` : "", b.episodes ? `${b.episodes} episodes` : "", b.format, b.discs && b.discs > 1 ? `${b.discs} discs` : "", b.edition].filter(Boolean).join(" · ") });
     const tags = text.createDiv("raf-search-tags");
-    if (this.plugin.library.find(b)) tags.createSpan({ cls: "raf-tag is-owned", text: "On your shelf" });
+    if (this.plugin.library.find(b)) tags.createSpan({ cls: "raf-tag is-owned", text: this.plugin.library.inventory ? "In your inventory" : "On your shelf" });
     for (const s of b.source.split(", ")) tags.createSpan({ cls: "raf-tag", text: s });
     row.addEventListener("click", () => {
       void this.add(() => (complete && !this.code ? this.plugin.library.add(b, this.template) : this.plugin.library.addHit(hit, this.template, this.code)), row);

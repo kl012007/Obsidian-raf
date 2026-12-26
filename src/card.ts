@@ -1,9 +1,10 @@
-import { MarkdownRenderChild, setIcon, TFile } from "obsidian";
+import { getLanguage, MarkdownRenderChild, Notice, Platform, setIcon, TFile } from "obsidian";
 import { FilesView } from "./files-view";
 import { draw, itemOf } from "./item";
 import { copiesOf, KIND } from "./kinds";
 import type RafPlugin from "./main";
-import { isBlank, parseKey, readPurchase, slotsOf } from "./purchase";
+import { cents, parseRate, sumsOf } from "./order";
+import { isBlank, money, parseKey, parseMoney, readPurchase, slotsOf, typedPrice } from "./purchase";
 import { drawPurchases } from "./purchase-modal";
 import type { Props } from "./sync-core";
 import { MOST_PARTS, parseRanges, partsOf, Reach, reachOf, seasonAt, toRanges } from "./track";
@@ -30,7 +31,7 @@ export class BookCard extends MarkdownRenderChild {
   onload(): void {
     this.registerEvent(this.plugin.app.metadataCache.on("changed", (f) => f === this.file && this.draw()));
     // Linked files always show, or linking would seem to do nothing.
-    this.files = new FilesView(this.containerEl.createDiv("raf-files"), this.file, this.plugin, this.show.includes("files"));
+    this.files = new FilesView(this.containerEl.createDiv("raf-files"), this.file, this.plugin, this.show.includes("files") && !this.plugin.libraryOf(this.file).inventory);
     this.register(() => this.files?.stop());
     this.registerEvent(this.plugin.app.workspace.on("layout-change", () => this.files?.hush()));
     // A cover may have arrived. Links to it work a moment later.
@@ -47,14 +48,14 @@ export class BookCard extends MarkdownRenderChild {
     const library = this.plugin.libraryOf(this.file);
     const p = library.props(this.file) ?? {};
     const i = itemOf(library, this.file);
-    const now = JSON.stringify([p, i.cover]);
+    const now = JSON.stringify([p, i.cover, i.stock, library.use]);
     if (now === this.drawn) return;
     this.drawn = now;
 
     const el = this.card;
     el.empty();
     const card = el.createDiv(`raf-card is-${KIND[i.kind].like}`);
-    if (this.show.includes("cover")) draw(card.createDiv("raf-item"), { ...i, read: 0 });
+    if (this.show.includes("cover")) draw(card.createDiv("raf-item"), { ...i, read: 0, stock: undefined, tag: undefined });
     const main = card.createDiv("raf-card-main");
     const edit = main.createEl("button", { cls: "clickable-icon raf-card-edit", attr: { "aria-label": "Edit details and cover" } });
     setIcon(edit, "pencil");
@@ -63,6 +64,8 @@ export class BookCard extends MarkdownRenderChild {
     if (i.by) main.createDiv({ cls: "raf-card-author", text: i.by });
     if (i.facts) main.createDiv({ cls: "raf-card-facts", text: i.facts });
 
+    // Beside the cover, a phone has room for one field in a row.
+    if (library.inventory) return this.goods(Platform.isPhone ? card.createDiv("raf-goods-wide") : main, p);
     if (this.show.includes("status")) {
       const row = main.createDiv("raf-pills");
       for (const s of KIND[i.kind].statuses) {
@@ -109,6 +112,66 @@ export class BookCard extends MarkdownRenderChild {
       buy.addEventListener("click", () => this.plugin.openPurchases(this.file));
       if (Object.keys(p).some((k) => parseKey(k))) drawPurchases(main.createDiv("raf-paid-list"), this.plugin, this.file, p);
     }
+  }
+
+  /** In an inventory: how many there are and what one costs, instead of everything about reading. */
+  private goods(main: HTMLElement, p: Props): void {
+    const library = this.plugin.libraryOf(this.file);
+    const g = library.goodsOf(p);
+    const language = getLanguage();
+    const box = main.createDiv("raf-goods");
+    const cell = (name: string) => {
+      const c = box.createDiv("raf-goods-cell");
+      c.createDiv({ cls: "raf-stat-text", text: name });
+      return c.createDiv("raf-goods-value");
+    };
+    const save = (change: Parameters<typeof library.saveGoods>[1]) => void library.saveGoods(this.file, change).catch((e) => new Notice(`Couldn't save it: ${(e as Error).message}`));
+
+    const stock = cell("In stock");
+    const step = (icon: string, label: string, by: number) => {
+      const b = stock.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+      setIcon(b, icon);
+      b.addEventListener("click", () => save({ stock: g.stock + by }));
+    };
+    step("minus", "One less in stock", -1);
+    const count = stock.createEl("input", { type: "number", value: String(g.stock), attr: { "aria-label": "In stock" } });
+    count.inputMode = "numeric";
+    count.toggleClass("is-wrong", g.stock < 0);
+    count.addEventListener("change", () => {
+      const n = Math.round(Number(count.value));
+      if (count.value.trim() && Number.isFinite(n)) save({ stock: n });
+      else count.value = String(g.stock);
+    });
+    step("plus", "One more in stock", 1);
+
+    const amount = (name: string, now: number | undefined, key: "sell" | "buy") => {
+      const input = cell(name).createEl("input", { type: "text", placeholder: "–", value: now === undefined ? "" : typedPrice(now, language), attr: { "aria-label": name } });
+      input.inputMode = "decimal";
+      if (library.currency) input.insertAdjacentElement("afterend", createSpan({ cls: "raf-card-facts", text: library.currency }));
+      input.addEventListener("change", () => {
+        const read = parseMoney(input.value);
+        if (input.value.trim() && !read) return void new Notice(`“${input.value}” isn't a price.`);
+        save({ [key]: read ? read.price : null });
+      });
+    };
+    amount("Sell price", g.sell, "sell");
+    amount("Buy price", g.buy, "buy");
+    if (library.vat !== undefined || p.vat !== undefined) {
+      const input = cell("VAT %").createEl("input", { type: "text", value: String(g.vat ?? 0), attr: { "aria-label": "VAT in percent" } });
+      input.inputMode = "decimal";
+      input.addEventListener("change", () => {
+        const rate = parseRate(input.value);
+        if (input.value.trim() && rate === undefined) return void new Notice("VAT is a percentage from 0 to 100.");
+        // The library's own rate isn't written down, so that it can still change.
+        save({ vat: rate === undefined || rate === library.vat ? null : rate });
+      });
+    }
+    const sold = g.received - g.stock;
+    main.createDiv({ cls: "raf-card-facts", text: [sold ? `${sold} sold of ${g.received}` : "None sold yet", g.sell !== undefined && g.buy !== undefined && g.sell ? `${money(cents(sumsOf({ lines: [{ item: "", title: "", quantity: 1, price: g.sell, buy: g.buy, vat: g.vat }], included: library.vatIncluded, payments: {} }).profit ?? 0), library.currency, language)} profit on each` : ""].filter(Boolean).join(" · ") });
+    const sell = main.createEl("button", { cls: "raf-goods-sell mod-cta" });
+    setIcon(sell.createSpan(), "shopping-cart");
+    sell.createSpan({ text: "Sell" });
+    sell.addEventListener("click", () => this.plugin.openOrder(this.file));
   }
 
   /** Episodes, volumes, issues or chapters, one at a time. */

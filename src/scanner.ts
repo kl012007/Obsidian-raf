@@ -13,6 +13,11 @@ const STATE_TEXT: Record<AddResult["state"], string> = {
   failed: "Couldn't look it up",
 };
 
+/** Someone who wants to know what is scanned, instead of adding it to the library. */
+export interface Selling {
+  add(code: string): { title: string; said: string; ok: boolean };
+}
+
 /**
  * Scans barcodes with live video, or with photos where video isn't allowed.
  * Obsidian for Android has no camera permission, so live video doesn't work
@@ -28,14 +33,14 @@ export class ScanModal extends Modal {
   private labels: LabelEditor | null = null;
   private changes: EventRef | null = null;
 
-  constructor(private plugin: RafPlugin) {
+  constructor(private plugin: RafPlugin, private selling?: Selling) {
     super(plugin.app);
   }
 
   onOpen(): void {
-    const { settings, sync } = this.plugin;
+    const { settings } = this.plugin;
     this.modalEl.addClass("raf-scan");
-    this.setTitle("Scan a barcode");
+    this.setTitle(this.selling ? "Scan what you sell" : "Scan a barcode");
 
     const into = this.contentEl.createDiv();
     this.frame = this.contentEl.createDiv("raf-scan-frame");
@@ -58,15 +63,49 @@ export class ScanModal extends Modal {
     button.addEventListener("click", () => photo.click());
 
     const none = this.contentEl.createEl("button", { cls: "raf-scan-photo" });
-    setIcon(none.createSpan(), "search");
-    none.createSpan({ text: "It has no barcode" });
+    setIcon(none.createSpan(), this.selling ? "check" : "search");
+    none.createSpan({ text: this.selling ? "Done" : "It has no barcode" });
     none.addEventListener("click", () => {
       this.close();
-      this.plugin.openSearch();
+      if (!this.selling) this.plugin.openSearch();
     });
 
     this.results = this.contentEl.createDiv("raf-scan-results");
 
+    if (!this.selling) this.adding(into);
+    new Setting(this.contentEl).setName("Only barcodes").setDesc("Ignore QR codes.").addToggle((t) =>
+      t.setValue(settings.onlyBarcodes).onChange((v) => void this.plugin.save({ onlyBarcodes: v }))
+    );
+    if (!this.selling) {
+      new Setting(this.contentEl).setName("Keep scanning").setDesc("Stay open to add several things.").addToggle((t) =>
+        t.setValue(settings.keepScanning).onChange((v) => void this.plugin.save({ keepScanning: v }))
+      );
+    }
+    let typed = "";
+    const submit = () => {
+      const code = toCode(typed);
+      if (code) void this.found(code);
+      else this.say("That isn't a complete code. Check the digits.");
+    };
+    new Setting(this.contentEl)
+      .addText((t) => {
+        t.setPlaceholder("Or type the number").onChange((v) => (typed = v));
+        t.inputEl.inputMode = "numeric";
+        t.inputEl.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          // Or the same key press also reaches the first button of the window that opens next.
+          e.preventDefault();
+          submit();
+        });
+      })
+      .addButton((b) => b.setButtonText("Add").onClick(submit));
+
+    void this.start(video, button);
+  }
+
+  /** Where scans go, and what is written on them. */
+  private adding(into: HTMLElement): void {
+    const { sync } = this.plugin;
     const labels = this.contentEl.createDiv("raf-scan-labels");
     labels.createDiv({ cls: "raf-scan-state", text: "Write on every scan" });
     this.labels = new LabelEditor(labels, { get: () => sync.labelsOf(sync.me).list, set: (list) => sync.setLabels(sync.me, list) });
@@ -89,32 +128,6 @@ export class ScanModal extends Modal {
       if (now !== shown) choose();
       shown = now;
     });
-    new Setting(this.contentEl).setName("Only barcodes").setDesc("Ignore QR codes.").addToggle((t) =>
-      t.setValue(settings.onlyBarcodes).onChange((v) => void this.plugin.save({ onlyBarcodes: v }))
-    );
-    new Setting(this.contentEl).setName("Keep scanning").setDesc("Stay open to add several things.").addToggle((t) =>
-      t.setValue(settings.keepScanning).onChange((v) => void this.plugin.save({ keepScanning: v }))
-    );
-    let typed = "";
-    const submit = () => {
-      const code = toCode(typed);
-      if (code) void this.found(code);
-      else this.say("That isn't a complete code. Check the digits.");
-    };
-    new Setting(this.contentEl)
-      .addText((t) => {
-        t.setPlaceholder("Or type the number").onChange((v) => (typed = v));
-        t.inputEl.inputMode = "numeric";
-        t.inputEl.addEventListener("keydown", (e) => {
-          if (e.key !== "Enter") return;
-          // Or the same key press also reaches the first button of the window that opens next.
-          e.preventDefault();
-          submit();
-        });
-      })
-      .addButton((b) => b.setButtonText("Add").onClick(submit));
-
-    void this.start(video, button);
   }
 
   /** Where the scans go: one of the libraries here, or of the device this one scans for. */
@@ -209,6 +222,14 @@ export class ScanModal extends Modal {
     navigator.vibrate?.(40);
     this.frame.addClass("is-hit");
     window.setTimeout(() => this.frame.removeClass("is-hit"), 500);
+    if (this.selling) {
+      const { title, said, ok } = this.selling.add(code);
+      const row = createDiv(`raf-scan-result is-${ok ? "added" : "missing"}`);
+      this.results.prepend(row);
+      row.createDiv({ cls: "raf-scan-title", text: title });
+      row.createDiv({ cls: "raf-scan-state", text: said });
+      return this.say(ok ? "Got it. Next one…" : "Scan another one.");
+    }
     const keep = this.plugin.settings.keepScanning;
     const { target } = this.plugin.sync;
     this.say(keep || target ? "Got it. Next one…" : "Got it.");
@@ -221,7 +242,10 @@ export class ScanModal extends Modal {
     row.removeClass("is-busy");
     row.addClass(`is-${result.state}`);
     const where = !target && result.file && this.plugin.libraries.length > 1 ? ` · ${this.plugin.libraryOf(result.file).name}` : "";
-    const said = result.message ?? (result.copies ? `Duplicate: now ${result.copies} copies` : STATE_TEXT[result.state]) + where;
+    const inventory = result.file ? this.plugin.libraryOf(result.file).inventory : false;
+    const counted = result.copies !== undefined;
+    const now = (n: number) => (inventory ? `Now ${n} in stock` : n > 1 ? `Duplicate: now ${n} copies` : "1 copy");
+    const said = result.message ?? (result.copies !== undefined ? now(result.copies) : STATE_TEXT[result.state]) + where;
     title.setText(result.title ?? code);
     state.setText(said);
     if (this.done && !result.file) new Notice(`${result.title ?? code}: ${said}`);
@@ -234,15 +258,15 @@ export class ScanModal extends Modal {
       });
       if (!keep && !this.done) {
         this.close();
-        if (result.state === "exists" && !result.copies) return new DuplicateModal(this.plugin, file).open();
-        if (result.copies) new Notice(`${result.title ?? code}: now ${result.copies} copies`);
+        if (result.state === "exists" && !counted) return new DuplicateModal(this.plugin, file).open();
+        if (counted) new Notice(`${result.title ?? code}: now ${result.copies} ${inventory ? "in stock" : "copies"}`);
         void this.plugin.openBook(file);
       }
     }
     if (result.state === "exists") {
-      const more = row.createEl("button", { text: result.copies ? "Not another copy" : "Add another copy" });
-      if (result.copies && !file) more.remove();
-      if (result.copies && file) {
+      const more = row.createEl("button", { text: !counted ? "Add another copy" : inventory ? "Don't count this one" : "Not another copy" });
+      if (counted && !file) more.remove();
+      if (counted && file && !inventory) {
         const tag = row.createEl("button", { text: "Tag this copy" });
         more.addEventListener("click", () => tag.remove());
         tag.addEventListener("click", (e) => {
@@ -253,8 +277,8 @@ export class ScanModal extends Modal {
       more.addEventListener("click", (e) => {
         e.stopPropagation();
         more.remove();
-        if (!result.copies) return void this.found(code, true);
-        if (file) void this.plugin.libraryOf(file).addCopy(file, -1).then((n) => state.setText(n > 1 ? `Duplicate: ${n} copies` : "1 copy"));
+        if (!counted) return void this.found(code, true);
+        if (file) void this.plugin.libraryOf(file).addCopy(file, -1).then((n) => state.setText(now(n)));
       });
     } else if (result.state === "missing") {
       const search = row.createEl("button", { text: "Search by name" });

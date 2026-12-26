@@ -1,10 +1,12 @@
-import { App, arrayBufferToBase64, base64ToArrayBuffer, Events, Notice, TFile } from "obsidian";
+import { App, arrayBufferToBase64, base64ToArrayBuffer, Events, getLanguage, Notice, TFile } from "obsidian";
 import { toCode } from "./book";
 import { labelText, laterOf, Labels, NO_LABELS, readLabels } from "./labels";
 import { KINDS } from "./kinds";
-import { MAIN, Offer, readOffers } from "./libraries";
+import { followUse, MAIN, Offer, readOffers } from "./libraries";
 import { AddResult, AddState, bookId, coverName, imageType, Library } from "./library";
 import type RafPlugin from "./main";
+import { ORDER, readOrder, sumsOf } from "./order";
+import { money } from "./purchase";
 import { baseOf, Bases, baseTag, BookRecord, has, hash, Index, Joiner, merge, parseRecord, plan, same, Side, stampOf, Stamp, Tombstones, toParts } from "./sync-core";
 
 interface LinkPeer {
@@ -116,6 +118,7 @@ export class Sync extends Events {
   private labels: Record<string, Labels>;
   /** Scans without an answer yet. They are sent again after a lost connection. */
   private asked = new Map<string, { to: string; msg: Message; done: (r: ScanResult) => void }>();
+  private said = new Set<string>();
   /** Answers to the last scans, in case one is asked for twice. */
   private answers = new Map<string, Promise<Message>>();
 
@@ -237,7 +240,7 @@ export class Sync extends Events {
 
   /** `re` marks an answer. Everything else gets one, so it doesn't matter which device starts first or restarts. */
   private greet(peer: Peer, re: boolean): void {
-    this.send(peer, { t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync && this.library.syncs, re, kinds: [...KINDS] });
+    this.send(peer, { t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync && this.library.syncs, re, kinds: [...KINDS, ORDER] });
   }
 
   open(): void {
@@ -425,16 +428,40 @@ export class Sync extends Events {
       case "libraries":
         peer.libraries = readOffers(m.list);
         this.offer(peer);
+        void this.followUses(peer).catch((e) => console.error("Raf: could not follow the settings of", peer.name, e));
         return void this.trigger("change");
       case "open-scanner":
         new Notice(`Scan something for ${peer.name}`);
         this.sendScansTo(peer);
         return this.plugin.openScanner();
+      case "open-order": {
+        const offer = peer.libraries.find((l) => l.id === m.lib);
+        if (offer) this.plugin.takeOrders(offer, peer.name);
+      }
     }
   }
 
   private sendLibraries(peer: Peer): void {
-    this.send(peer, { t: "libraries", list: this.plugin.libraries.map((l) => ({ id: l.id, name: l.name, sync: l.syncs })) });
+    this.send(peer, { t: "libraries", list: this.plugin.libraries.map((l) => ({ id: l.id, name: l.name, sync: l.syncs, ...l.use })) });
+  }
+  /** Whether it is an inventory, and its currency and VAT, are the same on every device. */
+  private async followUses(peer: Peer): Promise<void> {
+    if (peer.id === this.me) return;
+    for (const offer of peer.libraries) {
+      const config = this.plugin.settings.libraries.find((l) => l.id === offer.id);
+      const next = config && followUse(config, offer);
+      if (!config || !next) continue;
+      await this.plugin.change(next);
+      if (!!config.inventory !== !!next.inventory) new Notice(next.inventory ? `“${config.name}” is an inventory now, as on ${peer.name}` : `“${config.name}” isn't an inventory any more, as on ${peer.name}`);
+    }
+  }
+  /** Opens the window for a new order on other devices. */
+  askForOrders(library: Library): void {
+    if (!library.syncs) return void new Notice(`Turn on syncing for “${library.name}” first.`);
+    const able = this.others().filter((p) => p.kinds.includes(ORDER) && this.send(p, { t: "open-order", lib: library.id }));
+    if (able.length) new Notice(`Look at ${able.map((p) => p.name).join(" and ")} to take orders`);
+    else if (this.others().length) new Notice("Update Raf on the other devices to take orders there.");
+    else this.syncNow();
   }
   /** After one was added, renamed or removed here. */
   librariesChanged(): void {
@@ -585,6 +612,7 @@ export class Sync extends Events {
     if (changed) {
       if (has(this.dead, id)) this.revive(id);
       peer.received++;
+      this.sayOrder(peer, theirs, merged);
       for (const { name, bill } of missing) this.send(peer, { t: "cover?", name, ...(bill ? { bill } : {}) });
     }
     // Named on the scanner after no source knew it here.
@@ -600,6 +628,15 @@ export class Sync extends Events {
       if (n < 3) this.sendBook(peer, merged);
     }
     this.arrived(peer, id);
+  }
+
+  /** An order that was just taken on another device. Those that come in together when it connects aren't said one by one. */
+  private sayOrder(peer: Peer, theirs: BookRecord, merged: BookRecord): void {
+    const order = readOrder(merged.props);
+    if (!order || peer.waiting.has(theirs.id) || order.cancelled || Date.now() - order.at > 120_000 || this.said.has(theirs.id)) return;
+    this.said.add(theirs.id);
+    const { total, due } = sumsOf(order);
+    new Notice(`${order.seller ?? peer.name} sold ${order.lines.map((l) => (l.quantity > 1 ? `${l.quantity} × ${l.title}` : l.title)).slice(0, 3).join(", ")}${order.lines.length > 3 ? "…" : ""} for ${money(total, order.currency, getLanguage())}${due ? ", not fully paid yet" : ""}${this.inLibrary}`);
   }
 
   // Changes made on this device
@@ -814,7 +851,7 @@ export class Sync extends Events {
     if (!answer) {
       answer = this.add(by, code, readLabels(m.labels)?.list ?? [], { another: m.another === true || undefined, lib: typeof m.lib === "string" ? m.lib : MAIN }).then((r) => {
         this.announce(peer.name, code, r, typeof m.lib === "string" ? m.lib : MAIN);
-        return { t: "scanned", k: m.k, state: r.state, title: r.title ?? null, ...(r.copies ? { copies: r.copies } : {}) };
+        return { t: "scanned", k: m.k, state: r.state, title: r.title ?? null, ...(r.copies !== undefined ? { copies: r.copies } : {}) };
       });
       this.answers.set(key, answer);
       if (this.answers.size > 200) this.answers.delete(this.answers.keys().next().value as string);
@@ -829,7 +866,7 @@ export class Sync extends Events {
     if (this.plugin.hubOpen) return; // shown there
     const what = r.title ?? code;
     if (r.state === "added") new Notice(`${name} added ${what}${this.plugin.libraries.length > 1 ? ` to ${this.plugin.libraryById(lib)?.name ?? ""}` : ""}`);
-    else if (r.state === "exists") new Notice(r.copies ? `${what}: now ${r.copies} copies` : `Duplicate: ${what} is already on your shelf`);
+    else if (r.state === "exists") new Notice(r.copies === undefined ? `Duplicate: ${what} is already on your shelf` : `${what}: now ${r.copies} ${this.plugin.libraryById(lib)?.inventory ? "in stock" : "copies"}`);
     else {
       new Notice(`Scanned ${code}, but no source could name it.`);
       if (this.others().length < 2) {
@@ -846,10 +883,11 @@ export class Sync extends Events {
     if (asked?.to !== peer.id) return;
     const title = typeof m.title === "string" ? m.title.slice(0, 300) : undefined;
     const list = readLabels(asked.msg.labels)?.list ?? [];
-    const copies = typeof m.copies === "number" && m.copies > 1 ? Math.floor(m.copies) : undefined;
+    const inventory = !!peer.libraries.find((l) => l.id === (asked.msg.lib ?? MAIN))?.inventory;
+    const copies = typeof m.copies === "number" && (inventory || m.copies > 1) && Number.isSafeInteger(Math.floor(m.copies)) ? Math.floor(m.copies) : undefined;
     const into = peer.libraries.length > 1 ? peer.libraries.find((l) => l.id === asked.msg.lib)?.name : undefined;
     const on = into ? `in ${into} on ${peer.name}` : `on ${peer.name}`;
-    const message = { added: `Added ${on}`, exists: copies ? `Duplicate: now ${copies} copies ${on}` : `Duplicate: already ${on}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
+    const message = { added: `Added ${on}`, exists: copies !== undefined ? (inventory ? `Now ${copies} in stock ${on}` : `Duplicate: now ${copies} copies ${on}`) : `Duplicate: already ${on}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
     asked.done({ state, title, copies, message: [message, state === "added" || state === "exists" ? labelText(list) : ""].filter(Boolean).join(" · ") });
   }
 }

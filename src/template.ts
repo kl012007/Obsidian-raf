@@ -63,6 +63,15 @@ show: cover, status
 
 {{description}}
 `,
+  Item: `---
+---
+\`\`\`raf
+\`\`\`
+
+{{description}}
+
+## Notes
+`,
   "Reading journal": `---
 status: to read
 progress: 0

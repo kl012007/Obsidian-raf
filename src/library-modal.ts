@@ -1,7 +1,9 @@
 import { FuzzySuggestModal, Modal, Notice, Setting } from "obsidian";
-import { checkFolder, checkName, folderFor, LibraryConfig, MAIN, newLibrary } from "./libraries";
+import { changeUse, checkFolder, checkName, folderFor, LibraryConfig, MAIN, newLibrary, readUse, Use, withUse } from "./libraries";
 import type { Library } from "./library";
 import type RafPlugin from "./main";
+import { parseRate } from "./order";
+import { CURRENCIES } from "./purchase";
 
 /** A drop-down with the libraries, if there are several. */
 export function libraryPicker(el: HTMLElement, plugin: RafPlugin, changed: () => void, name = "Library"): void {
@@ -17,7 +19,7 @@ export function libraryPicker(el: HTMLElement, plugin: RafPlugin, changed: () =>
 
 /** Adds a library, or changes one. `offer` is one that another device has. */
 export class LibraryModal extends Modal {
-  constructor(private plugin: RafPlugin, private config: LibraryConfig | null, private done: () => void = () => {}, private offer?: { id?: string; name: string; folder?: string }) {
+  constructor(private plugin: RafPlugin, private config: LibraryConfig | null, private done: () => void = () => {}, private offer?: Use & { id?: string; name: string; folder?: string }) {
     super(plugin.app);
   }
 
@@ -29,6 +31,8 @@ export class LibraryModal extends Modal {
     let name = config?.name ?? offer?.name ?? "";
     let folder = config?.folder ?? offer?.folder ?? folderFor(name);
     let sync = config?.sync ?? true;
+    const use: Use = config ? readUse(config) : offer?.id ? readUse(offer) : { currency: plugin.settings.currency };
+    let rate = use.vat === undefined ? "" : String(use.vat);
     let own = !!(config ?? offer?.folder);
     if (!config) el.createEl("p", { cls: "setting-item-description", text: "It gets its own shelf, templates, search and duplicates. Nothing is mixed with your other libraries." });
     let place: HTMLInputElement | undefined;
@@ -51,14 +55,43 @@ export class LibraryModal extends Modal {
     });
     new Setting(el).setName("Sync with other devices").setDesc("Only devices that have this library too get its notes.").addToggle((t) => t.setValue(sync).onChange((v) => (sync = v)));
 
+    new Setting(el)
+      .setName("Inventory")
+      .setDesc("For things you sell: counts the stock and takes orders, instead of keeping track of what you read, watch or listen to." + (config ? " You can switch back at any time without losing anything." : ""))
+      .addToggle((t) => t.setValue(use.inventory === true).onChange((v) => {
+        use.inventory = v;
+        drawVat();
+      }));
+    new Setting(el).setName("Currency").setDesc("Optional. For the prices in this library.").addDropdown((d) => {
+      d.addOption("", "None");
+      for (const code of new Set([...(use.currency ? [use.currency] : []), plugin.settings.currency, ...CURRENCIES])) d.addOption(code, code);
+      d.setValue(use.currency ?? "").onChange((v) => (use.currency = v || undefined));
+    });
+    const vat = el.createDiv();
+    const drawVat = () => {
+      vat.empty();
+      if (!use.inventory) return;
+      new Setting(vat).setName("VAT").setDesc("Optional, in percent. An item can have its own.").addText((t) => {
+        t.setPlaceholder("None").setValue(rate).onChange((v) => (rate = v));
+        t.inputEl.inputMode = "decimal";
+        t.inputEl.addClass("raf-purchase-price");
+      });
+      new Setting(vat).setName("Prices include VAT").setDesc("Otherwise it is added to the total of an order.").addToggle((t) => t.setValue(use.vatOnTop !== true).onChange((v) => (use.vatOnTop = !v)));
+    };
+    drawVat();
+
     const save = async () => {
       try {
+        if (rate.trim() && parseRate(rate) === undefined) throw new Error("VAT is a percentage from 0 to 100.");
+        use.vat = parseRate(rate);
         if (config) {
-          const next = { ...config, name: checkName(name, others), folder: checkFolder(folder, others), sync };
+          const next = changeUse({ ...config, name: checkName(name, others), folder: checkFolder(folder, others), sync }, use);
           const moved = await plugin.change(next);
           if (next.folder !== config.folder) new Notice(moved ? `Moved ${moved} note${moved === 1 ? "" : "s"} to ${next.folder}` : `“${next.name}” is in ${next.folder} now`);
         } else {
-          const next = newLibrary(libraries, name, folder, { sync, ...(offer?.id ? { id: offer.id } : {}) });
+          const plain = newLibrary(libraries, name, folder, { sync, ...(offer?.id ? { id: offer.id } : {}) });
+          // As it is on the other device, unless something else was chosen here.
+          const next = changeUse(offer?.id ? withUse(plain, offer) : plain, use);
           await plugin.save({ libraries: [...libraries, next] });
           plugin.choose(next.id);
         }

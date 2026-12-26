@@ -8,6 +8,7 @@ import { byLife, KIND, KINDS } from "./kinds";
 import type { Library } from "./library";
 import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
+import { TRACKING } from "./order";
 import { safeName } from "./sync-core";
 import { today } from "./template";
 
@@ -127,7 +128,7 @@ export class ExportModal extends Modal {
     const { body: el, plan } = this;
     const scroll = this.contentEl.scrollTop;
     el.empty();
-    const all = columnsOf(this.pool);
+    const all = columnsOf(this.pool).filter((c) => !this.library.inventory || !TRACKING.includes(c));
     const heading = (text: string, about = "") => {
       const h = el.createDiv("raf-export-head");
       h.createSpan({ text });
@@ -266,6 +267,7 @@ export class ExportModal extends Modal {
   }
 
   private statuses(): string[] {
+    if (this.library.inventory) return [];
     return [...new Set(this.pool.map((e) => String(e.props.status ?? "")))].sort((a, b) => Number(!a) - Number(!b) || byLife(a, b) || a.localeCompare(b));
   }
 

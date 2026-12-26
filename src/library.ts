@@ -4,10 +4,11 @@ import type { Entry } from "./export";
 import { request } from "./http";
 import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBook } from "./import";
 import { copiesOf, isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
-import { LibraryConfig, MAIN, TEMPLATES } from "./libraries";
+import { ITEM, LibraryConfig, MAIN, readUse, TEMPLATES, Use } from "./libraries";
 import { Label, labelProps } from "./labels";
 import { byUrl, completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
-import { keyFor, parseKey, Purchase, removeCopy, slotsOf, writePurchases } from "./purchase";
+import { Order, ORDER, orderProps, readOrder, soldIn, untracked } from "./order";
+import { keyFor, parseKey, Purchase, readPurchase, removeCopy, slotsOf, writePurchases } from "./purchase";
 import type { RafSettings } from "./settings-data";
 import { BookRecord, Index, Props, safeName, same, stampOf } from "./sync-core";
 import { applyTemplate, itemProps, joinNote, render, splitNote, STARTER_TEMPLATES, today } from "./template";
@@ -39,7 +40,23 @@ interface Facts {
 const COVER = "raf-cover:";
 const BILL = "raf-bill:";
 
+/** What an item in an inventory is sold for, was bought for, and how many there are. */
+export interface Goods {
+  sell?: number;
+  buy?: number;
+  /** Its own rate, or the library's. */
+  vat?: number;
+  /** How many ever came in, and how many of them are left. */
+  received: number;
+  stock: number;
+}
+
+const amount = (x: unknown): number | undefined => (x !== null && x !== "" && typeof x !== "boolean" && Number.isFinite(Number(x)) ? Number(x) : undefined);
+/** Until something was counted, there are as many as the library had copies. */
+const receivedOf = (props: Props): number => Math.floor(amount(props.received) ?? copiesOf(props));
+
 export function bookId(props: Props | undefined | null): string | null {
+  if (props?.type === ORDER) return typeof props.bookId === "string" && props.bookId ? props.bookId : null;
   const kind = toKind(props?.type);
   if (!props || !kind) return null;
   const code = codeIn(props, kind);
@@ -70,6 +87,10 @@ export class Library {
   private recent = new Map<string, { file: TFile; props: Props }>();
   /** Notes that just got another id, which Obsidian still knows by the old one. */
   private renamed = new Map<TFile, { old: string; id: string }>();
+  private sold: Map<string, number> | null = null;
+  private counting = 0;
+  /** Work on every note after the library got another use. */
+  private fitting: Promise<unknown> = Promise.resolve();
 
   constructor(private app: App, private settings: () => RafSettings, private lookup: () => LookupOptions, private config: () => LibraryConfig = () => settings().libraries[0], readonly id = MAIN) {}
 
@@ -78,6 +99,22 @@ export class Library {
   }
   get syncs(): boolean {
     return this.config().sync;
+  }
+  get inventory(): boolean {
+    return this.config().inventory === true;
+  }
+  get use(): Use {
+    return readUse(this.config());
+  }
+  get currency(): string | undefined {
+    return this.config().currency;
+  }
+  /** In percent. */
+  get vat(): number | undefined {
+    return this.config().vat;
+  }
+  get vatIncluded(): boolean {
+    return this.config().vatOnTop !== true;
   }
   /** The template that new notes get. */
   templateFor(kind: Kind): string {
@@ -105,6 +142,13 @@ export class Library {
 
   changed(): void {
     this.index = null;
+    this.sold = null;
+    if (!this.inventory) return;
+    window.clearTimeout(this.counting);
+    this.counting = window.setTimeout(() => void this.recount().catch((e) => console.error("Raf: could not count the stock of", this.name, e)), 600);
+  }
+  stop(): void {
+    window.clearTimeout(this.counting);
   }
 
   books(): Map<string, TFile> {
@@ -142,6 +186,107 @@ export class Library {
       this.known.set(props, facts);
     }
     return facts;
+  }
+
+  // Selling
+
+  /** Every order here, the latest first. */
+  orders(): { file: TFile; order: Order }[] {
+    const fresh = new Map([...this.recent.values()].map((r) => [r.file, r.props]));
+    return [...this.books().values()]
+      .flatMap((file) => {
+        const order = readOrder(this.props(file) ?? fresh.get(file));
+        return order ? [{ file, order }] : [];
+      })
+      .sort((a, b) => b.order.at - a.order.at);
+  }
+
+  /** How many of it were sold, also under a code that it had before. */
+  soldOf(props: Props): number {
+    this.sold ??= soldIn(this.orders().map((o) => o.order));
+    const ids = new Set([bookId(props), props.bookId, toIsbn13(props.isbn), toEan13(props.barcode), ...[props.soldAs].flat()]);
+    let n = 0;
+    for (const id of ids) if (typeof id === "string") n += this.sold.get(id) ?? 0;
+    return n;
+  }
+
+  goodsOf(props: Props): Goods {
+    const received = receivedOf(props);
+    // What the first copy cost, unless that was in other money.
+    const { price, currency = this.currency } = readPurchase(props, 1);
+    return { sell: amount(props.sellPrice), buy: amount(props.buyPrice) ?? (currency === this.currency ? price : undefined), vat: amount(props.vat) ?? this.vat, received, stock: received - this.soldOf(props) };
+  }
+
+  /** Changes what an item costs or how many there are. null removes a price, so that the library's own counts again. */
+  async saveGoods(file: TFile, change: { [K in "sell" | "buy" | "vat" | "stock"]?: number | null }): Promise<void> {
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      for (const [k, key] of [["sell", "sellPrice"], ["buy", "buyPrice"], ["vat", "vat"]] as const) {
+        if (change[k] === null) delete fm[key];
+        else if (change[k] !== undefined) fm[key] = change[k];
+      }
+      if (typeof change.stock === "number") {
+        fm.received = change.stock + this.soldOf(fm);
+        fm.stock = change.stock;
+      }
+    });
+  }
+
+  /** `text` is a note to write in a new one. */
+  async saveOrder(order: Order, file?: TFile, text = ""): Promise<TFile> {
+    if (file) {
+      await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+        const next = orderProps(order, fm);
+        for (const k of Object.keys(fm)) if (!(k in next)) delete fm[k];
+        Object.assign(fm, next);
+      });
+      return file;
+    }
+    const props = orderProps(order);
+    const { made, old } = await this.make(() => this.books().get(order.id), ORDER, String(props.title), undefined, joinNote(props, `\`\`\`raf\norder\n\`\`\`\n\n${text ? `${text}\n` : ""}`));
+    return (made ?? old) as TFile;
+  }
+
+  /**
+   * Writes on every item how many are left, so that tables can show it. Every device counts by itself, and it isn't
+   * synced: what came in and what was sold are, so two devices that sell at once never disagree.
+   */
+  private async recount(): Promise<void> {
+    await this.fitting;
+    if (!this.inventory) return;
+    for (const { path, props } of this.entries()) {
+      const { stock } = this.goodsOf(props);
+      if (props.stock === stock) continue;
+      const file = this.app.vault.getFileByPath(path);
+      // Nobody changed this note, so it must not seem newer than on another device.
+      if (file) await this.rewrite(file, (p) => ({ ...p, stock: this.goodsOf(p).stock }));
+    }
+  }
+  private async rewrite(file: TFile, change: (props: Props) => Props): Promise<void> {
+    await this.app.vault.process(file, (note) => {
+      const { props, body } = splitNote(note);
+      const next = change(props);
+      return JSON.stringify(next) === JSON.stringify(props) ? note : joinNote(next, body);
+    }, { mtime: file.stat.mtime + 1 });
+  }
+
+  /** After it became an inventory, or a library again. Nothing that is written in the notes is lost. */
+  fit(): Promise<void> {
+    const work = this.fitting.then(async () => {
+      const { inventory } = this;
+      await this.setUp();
+      const base = this.app.vault.getFileByPath(this.basePath);
+      if (base) await this.app.vault.process(base, (s) => fitBase(s, this.folder, inventory));
+      for (const { path, props } of this.entries()) {
+        const file = this.app.vault.getFileByPath(path);
+        const counted = amount(props.stock);
+        if (!file || props.stock === undefined) continue;
+        // A list with a stock of its own keeps its numbers.
+        if (inventory && props.received === undefined && counted !== undefined) await this.rewrite(file, (p) => ({ ...p, received: counted + this.soldOf(p) }));
+        else if (!inventory) await this.rewrite(file, ({ stock: _, ...p }) => p);
+      }
+    });
+    this.fitting = work.catch(() => undefined);
+    return work.finally(() => this.changed());
   }
 
   /** Also its shelf and its templates. */
@@ -261,7 +406,7 @@ export class Library {
   }
 
   /** By ISBN or barcode. A book can have both. */
-  private byCode(code: string | undefined): TFile | undefined {
+  byCode(code: string | undefined): TFile | undefined {
     if (!code) return undefined;
     return this.books().get(code) ?? this.barcodes.get(code);
   }
@@ -291,7 +436,7 @@ export class Library {
    * Looks up an ISBN or barcode and adds what it is, with labels such as the column it stands in.
    * Something that is there already gets the labels too, so scanning is also how to move things.
    */
-  async addCode(code: string, template?: string, labels: Label[] = [], another = this.settings().countCopies): Promise<AddResult> {
+  async addCode(code: string, template?: string, labels: Label[] = [], another = this.inventory || this.settings().countCopies): Promise<AddResult> {
     // Two scanners may read two copies while the first one is still looked up.
     const second = this.adding.has(code);
     const result = await this.lookUp(code, template);
@@ -305,6 +450,13 @@ export class Library {
   /** Counts another copy, or one less. Returns how many there are. */
   async addCopy(file: TFile, by = 1, labels: Label[] = [], difference: string[] = []): Promise<number> {
     let n = 1;
+    if (this.inventory) {
+      await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+        Object.assign(fm, labelProps(labels), { received: receivedOf(fm) + by });
+        fm.stock = n = this.goodsOf(fm).stock;
+      });
+      return n;
+    }
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
       if (by < 0) n = removeCopy(fm, slotsOf(fm));
       else {
@@ -506,6 +658,10 @@ export class Library {
   private async complete(file: TFile, item: Incoming, how: Clash): Promise<BringResult> {
     const title = this.title(file);
     if (how === "skip") return { state: "same", file, title };
+    if (how === "copy" && this.inventory) {
+      await this.addCopy(file, receivedOf(item.props));
+      return { state: "changed", file, title };
+    }
     if (how === "copy") {
       const n = await this.addCopy(file, copiesOf(item.props));
       await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
@@ -520,7 +676,10 @@ export class Library {
     const picture = item.picture && (how === "update" || !splitNote(before).props.cover) ? await this.saveImage(item.picture.slice().buffer as ArrayBuffer, title) : undefined;
     await this.app.vault.process(file, (note) => {
       const { props, body } = splitNote(note);
-      const changes = { ...changesFor(props, item, how), ...(picture ? { cover: picture } : {}) };
+      const found = changesFor(props, item, how);
+      const changes: Props = { ...(this.inventory ? untracked(found) : found), ...(picture ? { cover: picture } : {}) };
+      // A list says how many there are now.
+      if (this.inventory && typeof changes.received === "number") changes.received += this.soldOf(props);
       const text = putUnder(putUnder(body, "Review", item.review), "Notes", item.notes);
       return Object.keys(changes).length || text !== body ? joinNote({ ...props, ...changes }, text) : note;
     });
@@ -539,12 +698,17 @@ export class Library {
       const { props, body } = splitNote(note);
       note = joinNote({ ...props, ...item?.props, type: kind, ...(own ? { bookId: own } : {}) }, item ? bodyFor(item, body) : body);
     }
+    if (this.inventory) {
+      const { props, body } = splitNote(note);
+      const goods = untracked(props);
+      note = joinNote({ ...goods, received: receivedOf(goods) }, body);
+    }
     const file = await this.make(() => this.find(book), kind, book.title ?? "", book.authors?.[0], note);
     if (file.old) return { state: "exists", file: file.old, title: this.title(file.old) };
     return { state: "added", file: file.made, title: book.title };
   }
 
-  private make(existing: () => TFile | undefined, kind: Kind, title: string, author: string | undefined, note: string): Promise<{ old?: TFile; made?: TFile }> {
+  private make(existing: () => TFile | undefined, kind: Kind | typeof ORDER, title: string, author: string | undefined, note: string): Promise<{ old?: TFile; made?: TFile }> {
     const work = this.making.then(async () => {
       await this.setUp();
       await this.ensureFolder(this.folderOf(kind));
@@ -558,8 +722,8 @@ export class Library {
     return work;
   }
 
-  private folderOf(kind: Kind): string {
-    return `${this.folder}/${KIND[kind].many}`;
+  private folderOf(kind: Kind | typeof ORDER): string {
+    return `${this.folder}/${kind === ORDER ? "Orders" : KIND[kind].many}`;
   }
 
   private remember(props: Props, file: TFile): void {
@@ -632,6 +796,7 @@ export class Library {
     const cover = image ? await this.saveImage(image, book.title ?? "") : undefined;
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
       const [was, now] = [toKind(fm.type) ?? "book", book.kind ?? "book"];
+      const id = bookId(fm);
       if (was !== now) {
         const old = KIND[was];
         const at = [old.statuses[0], old.doing, old.done, "dropped"].indexOf(String(fm.status));
@@ -646,15 +811,22 @@ export class Library {
         if (v === undefined || v === "" || (Array.isArray(v) && !v.length)) delete fm[k];
         else fm[k] = v;
       }
+      // Orders know it by the id it had.
+      const after = bookId(fm);
+      if (id && id !== after && id !== fm.bookId && soldIn(this.orders().map((o) => o.order)).has(id)) fm.soldAs = [...new Set([...[fm.soldAs].flat().filter((x) => typeof x === "string"), id])].filter((x) => x !== after);
     });
   }
 
   // Templates
 
+  private get starters(): [string, string][] {
+    return Object.entries(STARTER_TEMPLATES).filter(([name]) => name !== ITEM || this.inventory);
+  }
+
   templateNames(): string[] {
     const folder = this.app.vault.getAbstractFileByPath(this.templates);
     const own = folder instanceof TFolder ? folder.children.filter((f): f is TFile => f instanceof TFile && f.extension === "md") : [];
-    return (own.length ? own.map((f) => f.basename) : Object.keys(STARTER_TEMPLATES)).sort();
+    return (own.length ? own.map((f) => f.basename) : this.starters.map(([name]) => name)).sort();
   }
 
   templateFile(name: string): TFile | null {
@@ -669,7 +841,8 @@ export class Library {
   async useTemplate(file: TFile, name: string): Promise<void> {
     const cover = this.props(file)?.cover;
     const rendered = render(await this.readTemplate(name), this.read(file), typeof cover === "string" ? cover : undefined);
-    await this.app.vault.process(file, (note) => applyTemplate(note, rendered));
+    const { props, body } = splitNote(rendered);
+    await this.app.vault.process(file, (note) => applyTemplate(note, this.inventory ? joinNote(untracked(props), body) : rendered));
   }
 
   // Files
@@ -679,8 +852,10 @@ export class Library {
     const { vault } = this.app;
     const fresh = !(await vault.adapter.exists(this.templates));
     await this.ensureFolder(this.templates);
-    if (fresh) for (const [name, text] of Object.entries(STARTER_TEMPLATES)) await this.createMissing(`${this.templates}/${name}.md`, () => vault.create(`${this.templates}/${name}.md`, text));
-    await this.createMissing(this.basePath, () => vault.create(this.basePath, baseFile(this.folder)));
+    // A library that became an inventory only lacks the one for that.
+    for (const [name, text] of this.starters) if (fresh || name === ITEM) await this.createMissing(`${this.templates}/${name}.md`, () => vault.create(`${this.templates}/${name}.md`, text));
+    await this.createMissing(this.basePath, () => vault.create(this.basePath, this.inventory ? stockBase(this.folder) : baseFile(this.folder)));
+    if (this.inventory) await this.createMissing(`${this.folder}/Orders.base`, () => vault.create(`${this.folder}/Orders.base`, ordersBase(this.folder)));
   }
 
   /** For a library that an older version made: its shelf wouldn't show the new kinds. */
@@ -707,7 +882,7 @@ export class Library {
     });
   }
 
-  private freePath(kind: Kind, title: string, author?: string): string {
+  private freePath(kind: Kind | typeof ORDER, title: string, author?: string): string {
     const taken = new Set(this.app.vault.getAllLoadedFiles().map((f) => f.path.toLowerCase()));
     const name = safeName(title);
     const options = [name, ...(author ? [safeName(`${name} (${author})`)] : [])];
@@ -821,6 +996,7 @@ export class Library {
       const local = folder && typeof v === "string" ? v.match(/^!?\[\[(.+?)(\|.*)?\]\]$/)?.[1] : undefined;
       if (local?.startsWith(`${folder}/`)) props[k] = (sign as string) + local.slice((folder as string).length + 1);
     }
+    if (this.inventory) delete props.stock; // counted on each device
     return { id, name: file.basename, props, body, mtime: file.stat.mtime };
   }
 
@@ -839,15 +1015,19 @@ export class Library {
    */
   async save(theirs: BookRecord, combine: (mine: BookRecord) => BookRecord, was?: string): Promise<{ saved: BookRecord; changed: boolean; missing: Sent[] }> {
     const existing = () => this.books().get(theirs.id) ?? (was ? this.books().get(was) : undefined);
-    const file = existing() ?? (await this.make(existing, toKind(theirs.props.type) ?? "book", theirs.name, undefined, joinNote(this.localProps(theirs), theirs.body))).old;
+    const file = existing() ?? (await this.make(existing, theirs.props.type === ORDER ? ORDER : (toKind(theirs.props.type) ?? "book"), theirs.name, undefined, joinNote(this.localProps(theirs), theirs.body))).old;
     let saved = theirs;
     let changed = true;
     if (file) {
       await this.app.vault.process(file, (note) => {
         const mine = this.toRecord(theirs.id, file, note);
         saved = combine(mine);
+        // Each property may come from another side, but these all follow from the order itself.
+        const order = readOrder(saved.props);
+        if (order) saved = { ...saved, props: { ...orderProps(order, saved.props), data: saved.props.data } };
         changed = !same(stampOf(saved), stampOf(mine));
-        return changed ? joinNote(this.localProps(saved), saved.body) : note;
+        const { stock } = splitNote(note).props;
+        return changed ? joinNote({ ...this.localProps(saved), ...(this.inventory && stock !== undefined ? { stock } : {}) }, saved.body) : note;
       });
       const [old, id] = [bookId(this.props(file)), bookId(saved.props)];
       if (old && id && old !== id) this.renamed.set(file, { old, id });
@@ -951,21 +1131,18 @@ export function widenBase(text: string): string {
 const BY = "[note.authors, note.directors, note.creators, note.artists]";
 const READ = 'read: if(episodes, progress + " / " + episodes, if(pages, (progress / pages * 100).round() + "%", ""))';
 
-const baseFile = (folder: string): string => `filters:
+const top = (folder: string, more = "", names = "") => `filters:
   and:
     - file.inFolder(${JSON.stringify(folder)})
     - or:
 ${KINDS.map((k) => `        - note.type == "${k}"\n`).join("")}formulas:
   by: '${BY}.flat().filter(value).join(", ")'
-  ${READ}
-properties:
+${more}properties:
   file.name:
     displayName: Title
   formula.by:
     displayName: By
-  formula.read:
-    displayName: Read
-views:
+${names}views:
   - type: raf-shelf
     name: Shelf
     groupBy:
@@ -974,7 +1151,9 @@ views:
     sort:
       - property: note.added
         direction: DESC
-${KINDS.map(shelf).join("")}  - type: table
+`;
+
+const baseFile = (folder: string): string => `${top(folder, `  ${READ}\n`, "  formula.read:\n    displayName: Read\n")}${KINDS.map(shelf).join("")}  - type: table
     name: Everything
     order:
       - file.name
@@ -991,3 +1170,75 @@ ${KINDS.map(shelf).join("")}  - type: table
       - property: note.title
         direction: ASC
 `;
+
+const GOODS = `  note.stock:
+    displayName: In stock
+  note.sellPrice:
+    displayName: Sell price
+  note.buyPrice:
+    displayName: Buy price
+`;
+const stockTable = (name: string, filter = "") => `  - type: table
+    name: ${name}
+${filter}    order:
+      - file.name
+      - formula.by
+      - note.type
+      - note.stock
+      - note.sellPrice
+      - note.buyPrice
+      - note.format
+    sort:
+      - property: note.stock
+        direction: ASC
+`;
+const STOCK = stockTable("Stock") + stockTable("Out of stock", "    filters:\n      and:\n        - note.stock <= 0\n");
+
+/** The same shelf without anything about reading, and with tables for the stock. */
+export const stockBase = (folder: string): string =>
+  top(folder, "", GOODS) + KINDS.map((k) => shelf(k).replace(/ {4}groupBy:\n.*\n.*\n/, "")).join("") + STOCK;
+
+/** After a library got another use. What the user changed in it stays. */
+export function fitBase(text: string, folder: string, inventory: boolean): string {
+  const [normal, stock] = [baseFile(folder), stockBase(folder)];
+  if (text.trim() === (inventory ? normal : stock).trim()) return inventory ? stock : normal;
+  if (!inventory) return text.replace(STOCK, "");
+  return text === stock || /^ {4}name: Stock$/m.test(text) || !/^views:/m.test(text) ? text : `${text.trimEnd()}\n${STOCK}`;
+}
+
+export const ordersBase = (folder: string): string => `filters:
+  and:
+    - file.inFolder(${JSON.stringify(folder)})
+    - note.type == "order"
+properties:
+  note.title:
+    displayName: Order
+  note.count:
+    displayName: Items
+  note.items:
+    displayName: Sold
+  note.vat:
+    displayName: VAT
+  note.transfer:
+    displayName: Bank transfer
+views:
+${[["Orders", ""], ["Unpaid", "    filters:\n      and:\n        - note.status == \"unpaid\"\n"]].map(([name, filter]) => `  - type: table
+    name: ${name}
+${filter}    order:
+      - file.name
+      - note.date
+      - note.items
+      - note.total
+      - note.vat
+      - note.cash
+      - note.card
+      - note.transfer
+      - note.other
+      - note.due
+      - note.status
+      - note.customer
+      - note.seller
+    sort:
+      - property: note.date
+        direction: DESC
+`).join("")}`;

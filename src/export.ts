@@ -158,7 +158,7 @@ const number = (s: string): number => (s.trim() ? Number(s.trim().replace(",", "
 const ORDER = [
   NOTE, "type", "title", "subtitle", "originalTitle", "authors", "directors", "creators", "artists", "translators", "cast", "series", "volume", "publisher", "studio", "network", "label", "year",
   "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "pages", "minutes",
-  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "status", "rating", "progress", "progressIn", "owned", "started", "finished", "added", "copies", "price", "currency", "bought", "bill", "difference", "files", "cover", "url",
+  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "stock", "received", "sellPrice", "buyPrice", "vat", "status", "rating", "progress", "progressIn", "owned", "started", "finished", "added", "copies", "price", "currency", "bought", "bill", "difference", "files", "cover", "url",
 ];
 
 /** Every property that is used by at least one of them, in a sensible order. */
@@ -172,9 +172,9 @@ export function columnsOf(entries: Entry[]): string[] {
 }
 
 /** Without a choice, everything except the text of the notes and what only Raf needs. */
-export const usualColumns = (all: string[]): string[] => all.filter((c) => ![TEXT, NOTE, "big", "bookId"].includes(c));
+export const usualColumns = (all: string[]): string[] => all.filter((c) => ![TEXT, NOTE, "big", "bookId", "received", "soldAs"].includes(c));
 
-const LABELS: Record<string, string> = { [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", difference: "Tags of copy 1", episodesPerSeason: "Episodes per season", progressIn: "Progress in" };
+const LABELS: Record<string, string> = { [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", difference: "Tags of copy 1", episodesPerSeason: "Episodes per season", progressIn: "Progress in", stock: "In stock", received: "Ever received", vat: "VAT", soldAs: "Sold as" };
 export function columnLabel(id: string): string {
   if (LABELS[id]) return LABELS[id];
   const words = id.replace(/(\p{Ll})(\p{Lu})/gu, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);

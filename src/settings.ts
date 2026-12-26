@@ -27,7 +27,7 @@ export class RafSettingTab extends PluginSettingTab {
       const n = plugin.libraryById(config.id)?.entries().length ?? 0;
       new Setting(el)
         .setName(config.name)
-        .setDesc([`${n} item${n === 1 ? "" : "s"}`, `in ${config.folder}`, config.sync ? "" : "only on this device"].filter(Boolean).join(" · "))
+        .setDesc([`${n} item${n === 1 ? "" : "s"}`, `in ${config.folder}`, config.inventory ? "inventory" : "", config.sync ? "" : "only on this device"].filter(Boolean).join(" · "))
         .addExtraButton((b) => b.setIcon("pencil").setTooltip("Change this library").onClick(() => new LibraryModal(plugin, config, redraw).open()));
     }
     for (const { folder, count } of plugin.strays()) {

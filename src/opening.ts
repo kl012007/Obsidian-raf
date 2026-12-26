@@ -15,6 +15,7 @@ export class Peek {
     if (i.by) box.createDiv({ cls: "raf-peek-by", text: i.by });
     if (i.facts) box.createDiv({ cls: "raf-peek-facts", text: i.facts });
     if (i.copies && i.copies > 1) box.createSpan({ cls: "raf-tag is-double", text: `Duplicate: ${i.copies} copies` });
+    if (i.stock !== undefined) box.createDiv({ cls: "raf-peek-status", text: [i.tag, `${i.stock} in stock`].filter(Boolean).join(" · ") });
     if (i.rating) {
       const stars = box.createDiv({ cls: "raf-stars", attr: { "aria-label": `${i.rating} of 5` } });
       for (let n = 1; n <= 5; n++) setIcon(stars.createSpan(`raf-star${n <= i.rating ? " is-on" : ""}`), "star");

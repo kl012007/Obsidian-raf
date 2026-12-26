@@ -1,12 +1,13 @@
-import { Modal, Notice, Platform, Setting, TFile } from "obsidian";
+import { getLanguage, Modal, Notice, Platform, Setting, TFile } from "obsidian";
 import { DuplicateModal } from "./find-modal";
 import { BookData, httpsUrl, names, toCode, withCode } from "./book";
 import { shrink } from "./decode";
 import { draw, lookOf } from "./item";
 import { isBig, isPrint, Kind, KIND, KINDS } from "./kinds";
-import type { Picture } from "./library";
+import type { Library, Picture } from "./library";
 import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
+import { parseMoney, typedPrice } from "./purchase";
 
 export function kindTabs(parent: HTMLElement, current: Kind, pick: (k: Kind) => void): void {
   const tabs = parent.createDiv({ cls: "raf-tabs", attr: { role: "tablist" } });
@@ -27,6 +28,8 @@ export class FormModal extends Modal {
   private picture: Picture | null | undefined;
   private shown: string | null;
   private preview!: HTMLElement;
+  /** As it was typed. */
+  private goods: { sell?: string; buy?: string; stock?: string } = {};
 
   constructor(private plugin: RafPlugin, private from: TFile | BookData) {
     super(plugin.app);
@@ -67,7 +70,7 @@ export class FormModal extends Modal {
     const info = KIND[kind];
     el.empty();
     if (!(this.from instanceof TFile)) {
-      libraryPicker(el, this.plugin, () => {}, "Add to");
+      libraryPicker(el, this.plugin, () => this.drawForm(), "Add to");
       kindTabs(el, kind, (k) => {
         this.book = { ...b, kind: k, format: undefined };
         this.drawForm();
@@ -161,11 +164,48 @@ export class FormModal extends Modal {
       if (info.like === "movie") list("Cast", "cast");
     }
     list("Genres", "genres");
+    this.goodsFields(el);
     text(isPrint(kind) ? "ISBN" : "Barcode", this.code, (v) => (this.code = v), "Leave it empty if it has none, as old books do.");
     if (!(this.from instanceof TFile)) {
       new Setting(el).setName("Description").addTextArea((t) => t.setValue(b.description ?? "").onChange((v) => (b.description = v.trim() || undefined)));
     }
     new Setting(el).addButton((x) => x.setButtonText(this.from instanceof TFile ? "Save" : "Put it on the shelf").setCta().onClick(() => void this.save(x.buttonEl)));
+  }
+
+  private goodsFields(el: HTMLElement): void {
+    const library = this.from instanceof TFile ? this.plugin.libraryOf(this.from) : this.plugin.library;
+    if (!library.inventory) return;
+    const now = this.from instanceof TFile ? library.goodsOf(library.props(this.from) ?? {}) : null;
+    const field = (key: "sell" | "buy" | "stock", name: string, value: number | undefined, desc = "") => {
+      this.goods[key] ??= value === undefined ? "" : typedPrice(value, getLanguage());
+      new Setting(el).setName(name).setDesc(desc).addText((t) => {
+        t.setValue(this.goods[key] ?? "").onChange((v) => (this.goods[key] = v));
+        t.inputEl.inputMode = key === "stock" ? "numeric" : "decimal";
+      });
+    };
+    field("stock", "In stock", now?.stock ?? 1);
+    field("sell", "Sell price", now?.sell, library.currency);
+    field("buy", "Buy price", now?.buy, "Optional. It shows you the profit.");
+  }
+
+  /** What was changed about its stock and prices. Throws if something isn't a number. */
+  private readGoods(library: Library): Parameters<Library["saveGoods"]>[1] {
+    const out: Parameters<Library["saveGoods"]>[1] = {};
+    if (!library.inventory) return out;
+    const now = this.from instanceof TFile ? library.goodsOf(library.props(this.from) ?? {}) : null;
+    for (const key of ["sell", "buy"] as const) {
+      const typed = this.goods[key]?.trim() ?? "";
+      const read = parseMoney(typed);
+      if (typed && !read) throw new Error(`“${typed}” isn't a price`);
+      if (read?.price !== now?.[key]) out[key] = read ? read.price : null;
+    }
+    const typed = this.goods.stock?.trim();
+    if (typed) {
+      const n = Math.round(Number(typed));
+      if (!Number.isFinite(n)) throw new Error(`“${typed}” isn't a number`);
+      if (n !== now?.stock) out.stock = n;
+    }
+    return out;
   }
 
   private setPicture(picture: Picture | null, shown: string | null): void {
@@ -193,8 +233,10 @@ export class FormModal extends Modal {
     const book = code ? withCode({ ...this.book, isbn: undefined }, code) : { ...this.book, isbn: undefined, barcode: undefined };
     button.disabled = true;
     try {
+      const goods = this.readGoods(library);
       if (this.from instanceof TFile) {
         await library.edit(this.from, book, this.picture);
+        if (Object.keys(goods).length) await library.saveGoods(this.from, goods);
         this.close();
         return;
       }
@@ -204,6 +246,7 @@ export class FormModal extends Modal {
         if (code && file) this.plugin.sync.solve(code, file);
         return void (file ? new DuplicateModal(this.plugin, file).open() : new Notice(`${title} is already on your shelf`));
       }
+      if (file && Object.keys(goods).length) await library.saveGoods(file, goods);
       this.close();
       if (file) await this.plugin.added(file, code ?? undefined);
     } catch (e) {

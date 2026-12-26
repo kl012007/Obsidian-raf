@@ -4,6 +4,8 @@ import type { Entry } from "./export";
 import { Doc, Duplicate, duplicates, find, toDoc } from "./find";
 import { draw, itemOf } from "./item";
 import { differences, suggestTags, tagPicker } from "./copy-tags";
+import { TRACKING } from "./order";
+import { parseKey } from "./purchase";
 import { copiesOf, Kind, KIND, KINDS } from "./kinds";
 import type { Library } from "./library";
 import { libraryPicker } from "./library-modal";
@@ -13,12 +15,13 @@ const MOST = 80;
 /** Shown in the line under the title already, or not worth showing. */
 const PLAIN = new Set([
   "type", "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label", "year", "pages", "minutes", "format", "discs", "edition", "big",
+  "sellPrice", "buyPrice", "received", "stock", "vat", "soldAs",
   "isbn", "barcode", "bookId", "language", "genres", "cover", "url", "added", "status", "rating", "progress", "started", "finished", "copies", "files", "shelves", "series", "volume", "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "owned", "progressIn", "creators", "network", "tags", "aliases", "cssclasses",
 ]);
 
 /** Where something stands, or whatever else the user wrote on it. */
 export const placeOf = (props: Record<string, unknown>): string =>
-  Object.entries(props).filter(([k, v]) => !PLAIN.has(k) && [v].flat().every((x) => (typeof x === "string" && x) || typeof x === "number") && String(v) && String(v).length < 30)
+  Object.entries(props).filter(([k, v]) => !PLAIN.has(k) && !parseKey(k) && [v].flat().every((x) => (typeof x === "string" && x) || typeof x === "number") && String(v) && String(v).length < 30)
     .slice(0, 4).map(([k, v]) => `${k} ${[v].flat().join(" and ")}`).join(" · ");
 
 /** Searches everything you have, while you type. */
@@ -52,7 +55,9 @@ export class FindModal extends Modal {
       this.input.value = query;
       this.show();
     });
-    const entries = library.entries();
+    // Several of the same are what an inventory is for, and what was read doesn't matter there.
+    const hidden = library.inventory ? ["copies", ...TRACKING] : [];
+    const entries = library.entries().map((e) => (hidden.length ? { ...e, props: Object.fromEntries(Object.entries(e.props).filter(([k]) => !hidden.includes(k))) } : e));
     this.docs = entries.map(toDoc);
     this.doubles = duplicates(entries);
 
@@ -151,7 +156,7 @@ export class FindModal extends Modal {
     if (!file) return;
     const item = itemOf(this.library, file);
     const row = this.list.createEl("button", { cls: "raf-search-hit" });
-    draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1 });
+    draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1, stock: undefined, tag: undefined });
     const text = row.createDiv("raf-search-text");
     text.createDiv({ cls: "raf-search-title", text: item.title });
     const code = toCode(entry.props.isbn) ?? toCode(entry.props.barcode);
@@ -162,7 +167,8 @@ export class FindModal extends Modal {
     const copies = copiesOf(entry.props);
     if (copies > 1) tags.createSpan({ cls: "raf-tag is-double", text: `Duplicate: ${copies} copies` });
     if (doubles.some((d) => d.entries.length > 1)) tags.createSpan({ cls: "raf-tag is-double", text: "Duplicate: in several notes" });
-    for (const t of [...differences(entry.props), item.status, placeOf(entry.props), code]) if (t) tags.createSpan({ cls: "raf-tag", text: t });
+    const goods = item.stock === undefined ? [] : [item.tag, `${item.stock} in stock`];
+    for (const t of [...goods, ...differences(entry.props), item.status, placeOf(entry.props), code]) if (t) tags.createSpan({ cls: "raf-tag", text: t });
     row.addEventListener("click", (e) => {
       this.close();
       void this.plugin.openBook(file, Keymap.isModEvent(e));
@@ -184,20 +190,21 @@ export class DuplicateModal extends Modal {
     this.modalEl.addClass("raf-find");
     this.setTitle(this.plugin.libraries.length > 1 ? `Already in ${library.name}` : "You have this already");
     const row = this.contentEl.createDiv("raf-double");
-    draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1 });
+    draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1, stock: undefined, tag: undefined });
     const text = row.createDiv("raf-search-text");
     text.createDiv({ cls: "raf-search-title", text: item.title });
-    for (const t of [[item.by, item.facts].filter(Boolean).join(" · "), placeOf(props), copies > 1 ? "" : "1 copy", ...differences(props)]) if (t) text.createDiv({ cls: "raf-search-meta", text: t });
-    this.contentEl.createDiv({ cls: "raf-search-meta", text: "If this is another copy, what sets it apart?" });
+    const { inventory } = library;
+    for (const t of [[item.by, item.facts].filter(Boolean).join(" · "), placeOf(props), inventory ? [item.tag, `${item.stock ?? 0} in stock`].filter(Boolean).join(" · ") : copies > 1 ? "" : "1 copy", ...differences(props)]) if (t) text.createDiv({ cls: "raf-search-meta", text: t });
     const tags: string[] = [];
-    const picker = tagPicker(this.contentEl, tags, suggestTags(library.entries(), item.kind), "Tag for the new copy");
+    if (!inventory) this.contentEl.createDiv({ cls: "raf-search-meta", text: "If this is another copy, what sets it apart?" });
+    const picker = inventory ? null : tagPicker(this.contentEl, tags, suggestTags(library.entries(), item.kind), "Tag for the new copy");
     const foot = new Setting(this.contentEl);
     foot.settingEl.addClass("raf-export-done");
     foot.addButton((b) =>
-      b.setButtonText("Add another copy").onClick(async () => {
-        picker.finish();
+      b.setButtonText(inventory ? "Add 1 to stock" : "Add another copy").onClick(async () => {
+        picker?.finish();
         this.close();
-        new Notice(`${item.title}: now ${await library.addCopy(this.file, 1, [], tags)} copies`);
+        new Notice(`${item.title}: now ${await library.addCopy(this.file, 1, [], tags)} ${inventory ? "in stock" : "copies"}`);
         await this.plugin.openBook(this.file);
       })
     );

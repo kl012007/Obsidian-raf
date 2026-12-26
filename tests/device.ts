@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { changeUse, LibraryConfig, Use } from "../src/libraries";
 import { bookId, Library } from "../src/library";
 import { RafSettings, readSettings } from "../src/settings-data";
 import { Sync } from "../src/sync";
@@ -203,6 +204,7 @@ export class Device {
   settings: RafSettings;
   openScanner = vi.fn();
   openSearch = vi.fn();
+  takeOrders = vi.fn();
   private app: any;
   private plugin: any;
   private withLink: object;
@@ -244,6 +246,13 @@ export class Device {
       libraryById: (id: string) => this.libraries.find((l) => l.id === id),
       libraryOf: (f: TFile) => this.libraries.find((l) => l.owns(f)) ?? this.library,
       choose: (id: string) => (this.current = id),
+      takeOrders: this.takeOrders,
+      change: async (next: LibraryConfig) => {
+        const before = this.settings.libraries.find((l) => l.id === next.id)!;
+        this.settings.libraries = this.settings.libraries.map((l) => (l.id === next.id ? next : l));
+        if (!!before.inventory !== !!next.inventory) await this.libraries.find((l) => l.id === next.id)!.fit();
+        this.sync.librariesChanged();
+      },
     };
     vault.onChanged = (f) => {
       const library = this.libraries.find((l) => l.owns(f));
@@ -276,6 +285,11 @@ export class Device {
     for (const library of this.libraries) this.syncs.set(library.id, new Sync(this.app, this.plugin, library));
     this.sync = this.syncs.get("main")!;
     this.syncs.forEach((s) => s.attach());
+  }
+
+  /** Changes what a library is for, as its window does. */
+  async use(use: Use, id = "main"): Promise<void> {
+    await this.plugin.change(changeUse(this.settings.libraries.find((l) => l.id === id)!, use));
   }
 
   notes(): string[] {

@@ -185,17 +185,18 @@ export class HubView extends ItemView {
   }
 
   private drawScan(list: HTMLElement, s: Scan): HTMLElement {
+    const inventory = this.plugin.libraryById(s.lib)?.inventory;
     const row = list.createDiv(`raf-hub-scan is-${s.state}`);
     setIcon(row.createSpan("raf-hub-icon"), ICON[s.state]);
     const text = row.createDiv("raf-hub-scan-text");
     text.createDiv({ cls: "raf-hub-scan-title", text: s.title ?? s.code });
-    text.createDiv({ cls: "raf-hub-hint", text: [s.copies ? `Duplicate: now ${s.copies} copies` : WORD[s.state], this.plugin.libraries.length > 1 ? this.plugin.libraryById(s.lib)?.name : "", labelText(s.labels)].filter(Boolean).join(" · ") });
+    text.createDiv({ cls: "raf-hub-hint", text: [s.copies !== undefined ? (inventory ? `Now ${s.copies} in stock` : `Duplicate: now ${s.copies} copies`) : WORD[s.state], this.plugin.libraries.length > 1 ? this.plugin.libraryById(s.lib)?.name : "", labelText(s.labels)].filter(Boolean).join(" · ") });
     row.createSpan({ cls: "raf-hub-hint", text: new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
     const file = s.path ? this.app.vault.getFileByPath(s.path) : null;
     if (file) {
       row.addClass("is-link");
       row.addEventListener("click", () => void this.plugin.openBook(file, "tab"));
-      if (s.state === "exists" && !s.copies) {
+      if (s.state === "exists" && s.copies === undefined) {
         const more = row.createEl("button", { text: "Add copy", attr: { "aria-label": "Count this as another copy" } });
         more.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -205,7 +206,7 @@ export class HubView extends ItemView {
             this.plugin.sync.trigger("change");
           });
         });
-      } else if (s.copies) {
+      } else if (s.copies && !inventory) {
         row.createEl("button", { text: "Tag copy", attr: { "aria-label": "Say what sets this copy apart" } }).addEventListener("click", (e) => {
           e.stopPropagation();
           this.plugin.openPurchases(file);

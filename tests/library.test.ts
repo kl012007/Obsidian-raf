@@ -10,7 +10,7 @@ const hostile = {
 };
 
 describe("filling in a template", () => {
-  it.each(Object.keys(STARTER_TEMPLATES))("keeps any title as it is (%s)", (name) => {
+  it.each(Object.keys(STARTER_TEMPLATES).filter((n) => n !== "Item"))("keeps any title as it is (%s)", (name) => {
     const { props } = splitNote(render(STARTER_TEMPLATES[name], hostile, "[[c.jpg]]"));
     expect(props).toMatchObject({ type: "book", title: hostile.title, authors: hostile.authors, isbn: ISBN, cover: "[[c.jpg]]", status: "to read" });
   });

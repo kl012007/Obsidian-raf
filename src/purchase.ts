@@ -77,6 +77,9 @@ export function removeCopy(props: Props, copy: number): number {
   return n - 1;
 }
 
+/** The ones to choose from. Any other code works too, if it was typed in a note or a file. */
+export const CURRENCIES = ["TRY", "EUR", "USD", "GBP", "JPY", "CHF", "CAD", "AUD", "AZN", "RUB", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF", "RON", "BGN", "UAH", "SAR", "AED", "INR", "CNY", "KRW", "BRL", "MXN"];
+
 const SIGNS: [RegExp, string][] = [[/₺|\btl\b/i, "TRY"], [/€/, "EUR"], [/£/, "GBP"], [/¥|円/, "JPY"], [/₽/, "RUB"], [/₩/, "KRW"], [/₹/, "INR"], [/₼/, "AZN"], [/\$/, "USD"]];
 export const codeOfCurrency = (v: unknown): string | undefined => {
   const s = String(v ?? "").trim();
@@ -110,6 +113,9 @@ export function money(price: number, currency: string | undefined, language: str
   }
   return `${price}${currency ? ` ${currency}` : ""}`;
 }
+
+/** As it is typed into a field. */
+export const typedPrice = (n: number, language: string): string => new Intl.NumberFormat(language, { useGrouping: false, maximumFractionDigits: 2 }).format(n);
 
 export function day(iso: string, language: string): string {
   const d = new Date(`${iso}T12:00:00`);

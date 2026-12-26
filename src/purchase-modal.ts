@@ -3,10 +3,8 @@ import { suggestTags, tagPicker } from "./copy-tags";
 import { shrink } from "./decode";
 import { toKind } from "./kinds";
 import type RafPlugin from "./main";
-import { codeOfCurrency, day, isBlank, keyFor, money, parseMoney, Purchase, readPurchase, slotsOf, totals } from "./purchase";
+import { codeOfCurrency, CURRENCIES, day, isBlank, keyFor, money, parseMoney, Purchase, readPurchase, slotsOf, totals, typedPrice } from "./purchase";
 import type { Props } from "./sync-core";
-
-const CURRENCIES = ["TRY", "EUR", "USD", "GBP", "JPY", "CHF", "CAD", "AUD", "AZN", "RUB"];
 
 /** What the form holds for one copy until it is saved. */
 export interface CopyDraft extends Purchase {
@@ -21,6 +19,8 @@ export class PurchaseModal extends Modal {
   private drafts: CopyDraft[];
   private title: string;
   private suggested: string[];
+  /** The library's own, or the one that was used last. */
+  private usual: string;
   /** Takes over tags that were typed, but not added yet. */
   private pickers: { finish(): void }[] = [];
 
@@ -29,6 +29,7 @@ export class PurchaseModal extends Modal {
     const library = plugin.libraryOf(file);
     const props = library.props(file) ?? {};
     this.title = library.title(file);
+    this.usual = library.currency ?? plugin.settings.currency;
     this.suggested = suggestTags(library.entries(), toKind(props.type) ?? "book");
     this.drafts = Array.from({ length: slotsOf(props) }, (_, i): CopyDraft => {
       const p = readPurchase(props, i + 1);
@@ -37,7 +38,7 @@ export class PurchaseModal extends Modal {
     });
   }
 
-  private typed = (n: number): string => new Intl.NumberFormat(getLanguage(), { useGrouping: false, maximumFractionDigits: 2 }).format(n);
+  private typed = (n: number): string => typedPrice(n, getLanguage());
 
   onOpen(): void {
     this.modalEl.addClass("raf-purchase");
@@ -73,7 +74,7 @@ export class PurchaseModal extends Modal {
   }
 
   private copy(el: HTMLElement, d: CopyDraft, i: number): void {
-    const { drafts, plugin } = this;
+    const { drafts } = this;
     const box = el.createDiv("raf-purchase-copy");
     const head = box.createDiv("raf-purchase-head");
     head.createSpan({ text: `Copy ${i + 1}` });
@@ -95,8 +96,8 @@ export class PurchaseModal extends Modal {
       t.inputEl.inputMode = "decimal";
       t.inputEl.addClass("raf-purchase-price");
     }).addDropdown((c) => {
-      d.currency ??= plugin.settings.currency;
-      for (const code of new Set([d.currency, plugin.settings.currency, ...CURRENCIES])) c.addOption(code, code);
+      d.currency ??= this.usual;
+      for (const code of new Set([d.currency, this.usual, ...CURRENCIES])) c.addOption(code, code);
       c.setValue(d.currency).onChange((v) => (d.currency = v));
     });
     new Setting(box).setName("Date").addText((t) => {
@@ -154,7 +155,7 @@ export class PurchaseModal extends Modal {
     try {
       await plugin.libraryOf(this.file).savePurchases(this.file, drafts);
       const last = drafts.filter((d) => d.price !== undefined).at(-1)?.currency;
-      if (last && codeOfCurrency(last) && last !== plugin.settings.currency) await plugin.save({ currency: last });
+      if (last && !plugin.libraryOf(this.file).currency && codeOfCurrency(last) && last !== plugin.settings.currency) await plugin.save({ currency: last });
       this.close();
     } catch (e) {
       new Notice(`Couldn't save it: ${(e as Error).message}`);
@@ -170,7 +171,7 @@ export function drawPurchases(el: HTMLElement, plugin: RafPlugin, file: TFile, p
   const n = slotsOf(props);
   for (let i = 1; i <= n; i++) {
     const p = readPurchase(props, i);
-    const facts = [p.price !== undefined ? money(p.price, p.currency, language) : "", p.bought ? day(p.bought, language) : ""].filter(Boolean).join(" · ");
+    const facts = [p.price !== undefined ? money(p.price, p.currency ?? library.currency, language) : "", p.bought ? day(p.bought, language) : ""].filter(Boolean).join(" · ");
     if (n < 2 && isBlank(p)) continue;
     const row = el.createDiv("raf-paid");
     if (n > 1) row.createSpan({ cls: "raf-paid-copy", text: `Copy ${i}` });
@@ -186,5 +187,5 @@ export function drawPurchases(el: HTMLElement, plugin: RafPlugin, file: TFile, p
   }
   const sum = totals(props);
   const paid = Array.from({ length: n }, (_, i) => readPurchase(props, i + 1).price).filter((x) => x !== undefined).length;
-  if (paid > 1) el.createDiv({ cls: "raf-card-facts", text: `${[...sum].map(([c, x]) => money(x, c || undefined, language)).join(" + ")} in total` });
+  if (paid > 1) el.createDiv({ cls: "raf-card-facts", text: `${[...sum].map(([c, x]) => money(x, c || library.currency, language)).join(" + ")} in total` });
 }
