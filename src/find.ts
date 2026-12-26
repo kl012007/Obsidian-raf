@@ -3,6 +3,7 @@ import type { Entry } from "./export";
 import { copiesOf, isPrint, KIND, KINDS } from "./kinds";
 import { bookId, creators } from "./library";
 import { parseKey } from "./purchase";
+import { small, t } from "./words";
 
 /** Something in the library with its words, made ready to be searched. */
 export interface Doc {
@@ -187,7 +188,7 @@ export interface Duplicate {
 
 /** Things that are there more than once: several copies in one note, or several notes for one thing. */
 export function duplicates(entries: Entry[]): Duplicate[] {
-  const out: Duplicate[] = entries.filter((e) => copiesOf(e.props) > 1).map((e) => ({ why: `${copiesOf(e.props)} copies`, entries: [e] }));
+  const out: Duplicate[] = entries.filter((e) => copiesOf(e.props) > 1).map((e) => ({ why: t`${copiesOf(e.props)} copies`, entries: [e] }));
   const group = (key: (e: Entry) => string | null): Entry[][] => {
     const all = new Map<string, Entry[]>();
     for (const e of entries) {
@@ -199,7 +200,7 @@ export function duplicates(entries: Entry[]): Duplicate[] {
   const codeOf = (e: Entry) => toCode(e.props.isbn) ?? toCode(e.props.barcode);
   const said = new Set<Entry>();
   for (const g of group(codeOf)) {
-    out.push({ why: `Same ${toCode(g[0].props.isbn) ? "ISBN" : "barcode"} in ${g.length} notes`, entries: g });
+    out.push({ why: t`Same ${toCode(g[0].props.isbn) ? t("ISBN") : t("barcode")} in ${g.length} notes`, entries: g });
     g.forEach((e) => said.add(e));
   }
   for (const g of group((e) => {
@@ -209,11 +210,11 @@ export function duplicates(entries: Entry[]): Duplicate[] {
     return title && other ? `${e.kind}|${title}|${other}|${isPrint(e.kind) ? flat(e.props.volume) : ""}` : null;
   })) {
     if (g.every((e) => said.has(e)) && new Set(g.map(codeOf)).size === 1) continue;
-    const who = KIND[g[0].kind].like === "movie" ? "year" : KIND[g[0].kind].creatorLabel.toLowerCase();
+    const who = KIND[g[0].kind].like === "movie" ? t("year") : small(t(KIND[g[0].kind].creatorLabel));
     const editions = new Set(g.map(codeOf).filter(Boolean)).size > 1;
-    out.push({ why: `Same title and ${who} in ${g.length} notes${editions ? ", with different codes" : ""}`, entries: g });
+    out.push({ why: t`Same title and ${who} in ${g.length} notes${editions ? t(", with different codes") : ""}`, entries: g });
   }
   // Notes that share an id, such as a copied one, only show once elsewhere.
-  for (const g of group((e) => (typeof e.props.bookId === "string" && !codeOf(e) ? bookId(e.props) : null))) if (!out.some((d) => g.every((e) => d.entries.includes(e)))) out.push({ why: `The same item in ${g.length} notes`, entries: g });
+  for (const g of group((e) => (typeof e.props.bookId === "string" && !codeOf(e) ? bookId(e.props) : null))) if (!out.some((d) => g.every((e) => d.entries.includes(e)))) out.push({ why: t`The same item in ${g.length} notes`, entries: g });
   return out.sort((a, b) => KINDS.indexOf(a.entries[0].kind) - KINDS.indexOf(b.entries[0].kind));
 }

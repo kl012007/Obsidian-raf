@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, zipSync } from "fflate";
 import type { Cell, Sheet, Table } from "./table";
+import { t } from "../words";
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -72,7 +73,7 @@ export function readXlsx(files: Record<string, Uint8Array>): Sheet[] {
   const xml = (path: string) => (files[path] ? new DOMParser().parseFromString(strFromU8(files[path]).replace(/^\ufeff/, "").replace(/<(\/?)\w+:/g, "<$1"), "application/xml") : null);
   const all = (from: Document | Element | null | undefined, name: string) => (from ? Array.from(from.getElementsByTagName(name)) : []);
   const book = xml("xl/workbook.xml");
-  if (!book) throw new Error("This isn't an Excel workbook");
+  if (!book) throw new Error(t("This isn't an Excel workbook"));
   const target = new Map(all(xml("xl/_rels/workbook.xml.rels"), "Relationship").map((r) => [r.getAttribute("Id"), r.getAttribute("Target") ?? ""]));
   // Without the small letters above some Japanese words, which are kept in <rPh>.
   const textOf = (el: Element) => all(el, "t").filter((t) => t.parentElement?.localName !== "rPh").map((t) => t.textContent ?? "").join("").replace(/_x([0-9a-f]{4})_/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));

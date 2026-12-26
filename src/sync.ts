@@ -1,4 +1,4 @@
-import { App, arrayBufferToBase64, base64ToArrayBuffer, Events, getLanguage, Notice, TFile } from "obsidian";
+import { App, arrayBufferToBase64, base64ToArrayBuffer, Events, Notice, TFile } from "obsidian";
 import { toCode } from "./book";
 import { labelText, laterOf, Labels, NO_LABELS, readLabels } from "./labels";
 import { KINDS } from "./kinds";
@@ -8,6 +8,7 @@ import type RafPlugin from "./main";
 import { ORDER, readOrder, sumsOf } from "./order";
 import { money } from "./purchase";
 import { baseOf, Bases, baseTag, BookRecord, has, hash, Index, Joiner, merge, parseRecord, plan, same, Side, stampOf, Stamp, Tombstones, toParts } from "./sync-core";
+import { locale, t } from "./words";
 
 interface LinkPeer {
   id: string;
@@ -176,7 +177,7 @@ export class Sync extends Events {
   /** Name of the device that scans should go to, while it isn't connected. */
   get away(): string | null {
     const id = this.app.loadLocalStorage("raf-scan-to") as string | null;
-    return id && !this.target ? (this.names.get(id) ?? "the other device") : null;
+    return id && !this.target ? (this.names.get(id) ?? t("the other device")) : null;
   }
   sendScansTo(peer: Peer | null): void {
     this.app.saveLocalStorage("raf-scan-to", peer?.id ?? null);
@@ -199,7 +200,7 @@ export class Sync extends Events {
       }),
       channel.onPeers
         ? channel.onPeers((peers) => this.connected(peers))
-        : channel.onStatus((connected, name) => this.connected(connected ? [{ id: "", name: name ?? "the other device" }] : [], true)),
+        : channel.onStatus((connected, name) => this.connected(connected ? [{ id: "", name: name ?? t("the other device") }] : [], true)),
     ];
   }
 
@@ -245,7 +246,7 @@ export class Sync extends Events {
 
   open(): void {
     if (this.api) this.api.open();
-    else new Notice("Install and turn on LAN Link first, on both devices.");
+    else new Notice(t("Install and turn on LAN Link first, on both devices."));
   }
 
   private send(peer: Peer, msg: Message): boolean {
@@ -264,7 +265,7 @@ export class Sync extends Events {
     if (!this.library.syncs) return;
     if (!this.ready.length) {
       const [other] = this.silent;
-      if (other) new Notice(`Raf isn't running on ${other.name}.`);
+      if (other) new Notice(t`Raf isn't running on ${other.name}.`);
       else this.open();
       return;
     }
@@ -296,7 +297,7 @@ export class Sync extends Events {
     for (const id of unknown) delete books[id];
     if (unknown.length && !peer.told) {
       peer.told = true;
-      new Notice(`Update Raf on ${peer.name} to sync ${unknown.length === 1 ? "1 note" : `${unknown.length} notes`} of a new kind too.`);
+      new Notice(t`Update Raf on ${peer.name} to sync ${unknown.length === 1 ? t("1 note") : t`${unknown.length} notes`} of a new kind too.`);
     }
     const back = Object.fromEntries(Object.entries(this.past).filter(([id]) => has(books, id)));
     if (peer.id) this.send(peer, { t: "index", books, dead, tags, back, reply });
@@ -352,7 +353,7 @@ export class Sync extends Events {
 
   private hello(peer: Peer, m: Message): void {
     if (m.v !== VERSION || typeof m.from !== "string" || !/^[\da-f-]{36}$/i.test(m.from)) {
-      new Notice(`Update Raf on this device and ${peer.name} to sync your library.`);
+      new Notice(t`Update Raf on this device and ${peer.name} to sync your library.`);
       return;
     }
     // A greeting that isn't an answer means it just started, even if it was known before.
@@ -431,7 +432,7 @@ export class Sync extends Events {
         void this.followUses(peer).catch((e) => console.error("Raf: could not follow the settings of", peer.name, e));
         return void this.trigger("change");
       case "open-scanner":
-        new Notice(`Scan something for ${peer.name}`);
+        new Notice(t`Scan something for ${peer.name}`);
         this.sendScansTo(peer);
         return this.plugin.openScanner();
       case "open-order": {
@@ -452,15 +453,15 @@ export class Sync extends Events {
       const next = config && followUse(config, offer);
       if (!config || !next) continue;
       await this.plugin.change(next);
-      if (!!config.inventory !== !!next.inventory) new Notice(next.inventory ? `“${config.name}” is an inventory now, as on ${peer.name}` : `“${config.name}” isn't an inventory any more, as on ${peer.name}`);
+      if (!!config.inventory !== !!next.inventory) new Notice(next.inventory ? t`“${config.name}” is an inventory now, as on ${peer.name}` : t`“${config.name}” isn't an inventory any more, as on ${peer.name}`);
     }
   }
   /** Opens the window for a new order on other devices. */
   askForOrders(library: Library): void {
-    if (!library.syncs) return void new Notice(`Turn on syncing for “${library.name}” first.`);
+    if (!library.syncs) return void new Notice(t`Turn on syncing for “${library.name}” first.`);
     const able = this.others().filter((p) => p.kinds.includes(ORDER) && this.send(p, { t: "open-order", lib: library.id }));
-    if (able.length) new Notice(`Look at ${able.map((p) => p.name).join(" and ")} to take orders`);
-    else if (this.others().length) new Notice("Update Raf on the other devices to take orders there.");
+    if (able.length) new Notice(t`Look at ${able.map((p) => p.name).join(t(" and "))} to take orders`);
+    else if (this.others().length) new Notice(t("Update Raf on the other devices to take orders there."));
     else this.syncNow();
   }
   /** After one was added, renamed or removed here. */
@@ -479,7 +480,7 @@ export class Sync extends Events {
     const fresh = this.offers.filter((o) => !said.includes(o.id));
     if (!fresh.length) return;
     this.app.saveLocalStorage("raf-offered", [...said, ...fresh.map((o) => o.id)]);
-    new Notice(`${peer.name} also has ${fresh.map((o) => `“${o.name}”`).join(" and ")}. To sync that library, add it in Raf's settings.`, 10_000);
+    new Notice(t`${peer.name} also has ${fresh.map((o) => `“${o.name}”`).join(t(" and "))}. To sync that library, add it in Raf's settings.`, 10_000);
   }
 
   private async compare(peer: Peer, m: Message): Promise<void> {
@@ -521,7 +522,7 @@ export class Sync extends Events {
       // Obsidian may not say what was deleted, and then the next deletion must still count.
       window.setTimeout(() => this.mirrored.delete(id), 10_000);
     }
-    if (p.remove.length) new Notice(`Moved ${p.remove.length} note${p.remove.length > 1 ? "s" : ""} to the trash, as on ${peer.name}${this.inLibrary}`);
+    if (p.remove.length) new Notice(t`Moved ${p.remove.length} note${p.remove.length > 1 ? "s" : ""} to the trash, as on ${peer.name}${this.inLibrary}`);
     if (p.remove.length) this.spread();
     if (m.reply === true) await this.sendIndex(peer, false);
     peer.received = 0;
@@ -555,7 +556,7 @@ export class Sync extends Events {
 
   private finish(peer: Peer): void {
     const n = peer.received;
-    if (n || !peer.quiet) new Notice(n ? `Synced ${n} note${n > 1 ? "s" : ""} from ${peer.name}${this.inLibrary}` : `Up to date with ${peer.name}${this.inLibrary}`);
+    if (n || !peer.quiet) new Notice(n ? t`Synced ${n} note${n > 1 ? "s" : ""} from ${peer.name}${this.inLibrary}` : t`Up to date with ${peer.name}${this.inLibrary}`);
     peer.received = 0;
     peer.quiet = true;
   }
@@ -636,7 +637,7 @@ export class Sync extends Events {
     if (!order || peer.waiting.has(theirs.id) || order.cancelled || Date.now() - order.at > 120_000 || this.said.has(theirs.id)) return;
     this.said.add(theirs.id);
     const { total, due } = sumsOf(order);
-    new Notice(`${order.seller ?? peer.name} sold ${order.lines.map((l) => (l.quantity > 1 ? `${l.quantity} × ${l.title}` : l.title)).slice(0, 3).join(", ")}${order.lines.length > 3 ? "…" : ""} for ${money(total, order.currency, getLanguage())}${due ? ", not fully paid yet" : ""}${this.inLibrary}`);
+    new Notice(t`${order.seller ?? peer.name} sold ${order.lines.map((l) => (l.quantity > 1 ? `${l.quantity} × ${l.title}` : l.title)).slice(0, 3).join(", ")}${order.lines.length > 3 ? "…" : ""} for ${money(total, order.currency, locale())}${due ? t(", not fully paid yet") : ""}${this.inLibrary}`);
   }
 
   // Changes made on this device
@@ -789,7 +790,7 @@ export class Sync extends Events {
   askForScanner(peers = this.others()): void {
     if (!peers.length) return this.syncNow();
     const sent = peers.filter((p) => this.send(p, { t: "open-scanner" }));
-    if (sent.length) new Notice(`Look at ${sent.map((p) => p.name).join(" and ")} to scan`);
+    if (sent.length) new Notice(t`Look at ${sent.map((p) => p.name).join(t(" and "))} to scan`);
   }
 
   /** Adds something that was scanned, here or on the chosen device. */
@@ -800,7 +801,7 @@ export class Sync extends Events {
     const { id: to, name } = target;
     return new Promise((resolve) => {
       const k = hash(`${this.me}${this.counter++}${code}${Date.now()}`);
-      const timer = window.setTimeout(() => done({ state: "failed", message: `No answer from ${name}` }), 120_000);
+      const timer = window.setTimeout(() => done({ state: "failed", message: t`No answer from ${name}` }), 120_000);
       const done = (r: ScanResult) => {
         window.clearTimeout(timer);
         this.asked.delete(k);
@@ -865,10 +866,10 @@ export class Sync extends Events {
   private announce(name: string, code: string, r: AddResult, lib: string): void {
     if (this.plugin.hubOpen) return; // shown there
     const what = r.title ?? code;
-    if (r.state === "added") new Notice(`${name} added ${what}${this.plugin.libraries.length > 1 ? ` to ${this.plugin.libraryById(lib)?.name ?? ""}` : ""}`);
-    else if (r.state === "exists") new Notice(r.copies === undefined ? `Duplicate: ${what} is already on your shelf` : `${what}: now ${r.copies} ${this.plugin.libraryById(lib)?.inventory ? "in stock" : "copies"}`);
+    if (r.state === "added") new Notice(t`${name} added ${what}${this.plugin.libraries.length > 1 ? t` to ${this.plugin.libraryById(lib)?.name ?? ""}` : ""}`);
+    else if (r.state === "exists") new Notice(r.copies === undefined ? t`Duplicate: ${what} is already on your shelf` : t`${what}: now ${r.copies} ${this.plugin.libraryById(lib)?.inventory ? t("in stock") : t("copies")}`);
     else {
-      new Notice(`Scanned ${code}, but no source could name it.`);
+      new Notice(t`Scanned ${code}, but no source could name it.`);
       if (this.others().length < 2) {
         this.plugin.choose(lib);
         this.plugin.openSearch("", code);
@@ -886,8 +887,8 @@ export class Sync extends Events {
     const inventory = !!peer.libraries.find((l) => l.id === (asked.msg.lib ?? MAIN))?.inventory;
     const copies = typeof m.copies === "number" && (inventory || m.copies > 1) && Number.isSafeInteger(Math.floor(m.copies)) ? Math.floor(m.copies) : undefined;
     const into = peer.libraries.length > 1 ? peer.libraries.find((l) => l.id === asked.msg.lib)?.name : undefined;
-    const on = into ? `in ${into} on ${peer.name}` : `on ${peer.name}`;
-    const message = { added: `Added ${on}`, exists: copies !== undefined ? (inventory ? `Now ${copies} in stock ${on}` : `Duplicate: now ${copies} copies ${on}`) : `Duplicate: already ${on}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
+    const on = into ? t`in ${into} on ${peer.name}` : t`on ${peer.name}`;
+    const message = { added: t`Added ${on}`, exists: copies !== undefined ? (inventory ? t`Now ${copies} in stock ${on}` : t`Duplicate: now ${copies} copies ${on}`) : t`Duplicate: already ${on}`, missing: t("No source knows this one"), failed: t("Couldn't look it up") }[state];
     asked.done({ state, title, copies, message: [message, state === "added" || state === "exists" ? labelText(list) : ""].filter(Boolean).join(" · ") });
   }
 }

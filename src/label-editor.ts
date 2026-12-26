@@ -1,5 +1,6 @@
 import { Component, Notice, setIcon } from "obsidian";
 import { canLabel, Label, step } from "./labels";
+import { t } from "./words";
 
 const IDEAS = ["shelf", "column", "row", "box", "room", "owner"];
 
@@ -39,7 +40,7 @@ export class LabelEditor extends Component {
 
   private row(list: Label[], l: Label, i: number): void {
     const row = this.el.createDiv("raf-label");
-    row.createSpan({ cls: "raf-label-name", text: l.name });
+    row.createSpan({ cls: "raf-label-name", text: t(l.name) });
     const put = (value: string) => {
       // From the current list, as another label may have changed meanwhile.
       const now = this.source.get();
@@ -50,37 +51,37 @@ export class LabelEditor extends Component {
       setIcon(b, icon);
       b.addEventListener("click", run);
     };
-    button("minus", `Previous ${l.name}`, () => put(step(input.value.trim(), -1)));
-    const input = row.createEl("input", { type: "text", value: l.value, attr: { "aria-label": l.name } });
+    button("minus", t`Previous ${t(l.name)}`, () => put(step(input.value.trim(), -1)));
+    const input = row.createEl("input", { type: "text", value: l.value, attr: { "aria-label": t(l.name) } });
     // While typing, as a scan can come before the field is left. It isn't drawn again, which would take away the button being pressed.
     input.addEventListener("input", () => {
       this.source.set(this.source.get().map((x) => (x.name === l.name ? { ...x, value: input.value.trim() } : x)));
       this.drawn = JSON.stringify(this.source.get());
     });
     input.addEventListener("keydown", (e) => e.key === "Enter" && input.blur());
-    button("plus", `Next ${l.name}`, () => put(step(input.value.trim(), 1)));
-    button("x", `Remove ${l.name}`, () => this.change(list.filter((_, n) => n !== i)));
+    button("plus", t`Next ${t(l.name)}`, () => put(step(input.value.trim(), 1)));
+    button("x", t`Remove ${t(l.name)}`, () => this.change(list.filter((_, n) => n !== i)));
   }
 
   private adder(list: Label[]): void {
     const add = (name: string) => {
       if (!name) return;
-      if (!canLabel(name)) return void new Notice(`“${name}” can't be used as a label. Try another word.`);
+      if (!canLabel(name)) return void new Notice(t`“${name}” can't be used as a label. Try another word.`);
       const now = this.source.get();
       if (!now.some((l) => l.name.toLowerCase() === name.toLowerCase())) this.change([...now, { name, value: "1" }]);
     };
     const box = this.el.createDiv("raf-label-add");
     for (const idea of IDEAS.filter((n) => !list.some((l) => l.name === n)).slice(0, list.length ? 2 : 3)) {
-      box.createEl("button", { text: `+ ${idea}`, type: "button" }).addEventListener("click", () => add(idea));
+      box.createEl("button", { text: `+ ${t(idea)}`, type: "button" }).addEventListener("click", () => add(idea));
     }
     const other = box.createDiv("raf-label-other");
-    const input = other.createEl("input", { type: "text", placeholder: "Other label…" });
+    const input = other.createEl("input", { type: "text", placeholder: t("Other label…") });
     input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       input.blur();
       add(input.value.trim());
     });
-    const ok = other.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": "Add this label" } });
+    const ok = other.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": t("Add this label") } });
     setIcon(ok, "plus");
     ok.addEventListener("click", () => add(input.value.trim()));
   }

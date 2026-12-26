@@ -1,4 +1,4 @@
-import { EventRef, getLanguage, Modal, Notice, Platform, setIcon, Setting, TFile } from "obsidian";
+import { EventRef, Modal, Notice, Platform, setIcon, Setting, TFile } from "obsidian";
 import { toCode } from "./book";
 import { Doc, find, toDoc } from "./find";
 import { draw, itemOf } from "./item";
@@ -7,6 +7,7 @@ import { bookId, Library } from "./library";
 import type RafPlugin from "./main";
 import { cents, clock, Line, Method, METHOD, METHODS, numberOf, Order, settle, stateOf, sumsOf } from "./order";
 import { money, parseMoney, typedPrice } from "./purchase";
+import { locale, small, t } from "./words";
 
 interface DraftLine extends Omit<Line, "price"> {
   /** As it was typed. */
@@ -56,14 +57,14 @@ export class OrderModal extends Modal {
     }
   }
 
-  private typed = (n: number): string => typedPrice(n, getLanguage());
+  private typed = (n: number): string => typedPrice(n, locale());
   private get currency(): string | undefined {
     return this.before ? this.before.currency : this.library.currency;
   }
   private get included(): boolean {
     return this.before ? this.before.included : this.library.vatIncluded;
   }
-  private money = (n: number): string => money(n, this.currency, getLanguage());
+  private money = (n: number): string => money(n, this.currency, locale());
 
   // An order that wasn't finished is still there when the window opens again.
   private get key(): string {
@@ -100,10 +101,10 @@ export class OrderModal extends Modal {
   private drawAll(): void {
     const { contentEl: el, plugin, before } = this;
     el.empty();
-    this.setTitle(before ? `Order ${numberOf(before)}` : "New order");
+    this.setTitle(before ? t`Order ${numberOf(before)}` : t("New order"));
     const others = plugin.inventories;
     if (!before && others.length > 1) {
-      new Setting(el).setName("Sell from").setClass("raf-library-pick").addDropdown((d) => {
+      new Setting(el).setName(t("Sell from")).setClass("raf-library-pick").addDropdown((d) => {
         for (const l of others) d.addOption(l.id, l.name);
         d.setValue(this.library.id).onChange((id) => {
           this.keep();
@@ -118,11 +119,11 @@ export class OrderModal extends Modal {
     this.docs = null;
 
     const form = el.createDiv("raf-order-find");
-    this.input = form.createEl("input", { type: "search", placeholder: "Title, author, ISBN…", attr: { "aria-label": "Find something to sell" } });
+    this.input = form.createEl("input", { type: "search", placeholder: t("Title, author, ISBN…"), attr: { "aria-label": t("Find something to sell") } });
     this.input.enterKeyHint = "search";
-    const scan = form.createEl("button", { cls: "mod-cta", type: "button", attr: { "aria-label": "Scan" } });
+    const scan = form.createEl("button", { cls: "mod-cta", type: "button", attr: { "aria-label": t("Scan") } });
     setIcon(scan.createSpan(), "scan-barcode");
-    scan.createSpan({ text: "Scan" });
+    scan.createSpan({ text: t("Scan") });
     scan.addEventListener("click", () => plugin.openScanner({ add: (code) => this.addCode(code) }));
     this.hits = el.createDiv("raf-order-hits");
     this.input.addEventListener("input", () => this.search());
@@ -141,9 +142,9 @@ export class OrderModal extends Modal {
     this.list = el.createDiv("raf-order-lines");
     this.sums = el.createDiv("raf-order-sums");
     this.drawPayment(el.createDiv("raf-order-pay"));
-    const customer = new Setting(el).setName("Customer").addText((t) => {
-      this.customer = t.inputEl;
-      t.setPlaceholder("Optional").setValue(this.draft.customer).onChange((v) => {
+    const customer = new Setting(el).setName(t("Customer")).addText((field) => {
+      this.customer = field.inputEl;
+      field.setPlaceholder(t("Optional")).setValue(this.draft.customer).onChange((v) => {
         this.draft.customer = v;
         this.keep();
       });
@@ -152,19 +153,19 @@ export class OrderModal extends Modal {
 
     const foot = el.createDiv("raf-purchase-foot");
     if (before) {
-      const cancel = foot.createEl("button", { type: "button", text: before.cancelled ? "Bring it back" : "Cancel this order" });
+      const cancel = foot.createEl("button", { type: "button", text: before.cancelled ? t("Bring it back") : t("Cancel this order") });
       let sure = false;
       cancel.addEventListener("click", () => {
         if (!before.cancelled && !sure) {
           sure = true;
-          cancel.setText("Cancel it, and put everything back in stock");
+          cancel.setText(t("Cancel it, and put everything back in stock"));
           cancel.addClass("mod-warning");
           return;
         }
         void this.finish({ ...before, cancelled: !before.cancelled });
       });
     } else {
-      const clear = foot.createEl("button", { type: "button", text: "Start over" });
+      const clear = foot.createEl("button", { type: "button", text: t("Start over") });
       clear.addEventListener("click", () => {
         this.draft = blank();
         this.keep();
@@ -193,7 +194,7 @@ export class OrderModal extends Modal {
       draw(b.createDiv("raf-item"), { ...item, stock: undefined, tag: undefined, read: 0 });
       const text = b.createDiv("raf-search-text");
       text.createDiv({ cls: "raf-search-title", text: item.title });
-      text.createDiv({ cls: "raf-search-meta", text: [item.by, item.tag, `${item.stock ?? 0} in stock`].filter(Boolean).join(" · ") });
+      text.createDiv({ cls: "raf-search-meta", text: [item.by, item.tag, t`${item.stock ?? 0} in stock`].filter(Boolean).join(" · ") });
       b.addEventListener("click", () => {
         this.add(file);
         input.value = "";
@@ -202,8 +203,8 @@ export class OrderModal extends Modal {
         if (!Platform.isMobile) input.focus();
       });
     }
-    if (!found.length) hits.createEl("p", { cls: "raf-empty", text: `Nothing like that in ${this.library.name}.` });
-    else if (found.length > MOST) hits.createEl("p", { cls: "raf-empty", text: `And ${found.length - MOST} more. Type more to find the right one.` });
+    if (!found.length) hits.createEl("p", { cls: "raf-empty", text: t`Nothing like that in ${this.library.name}.` });
+    else if (found.length > MOST) hits.createEl("p", { cls: "raf-empty", text: t`And ${found.length - MOST} more. Type more to find the right one.` });
   }
 
   private add(file: TFile): DraftLine | null {
@@ -224,10 +225,10 @@ export class OrderModal extends Modal {
   private addCode(code: string): { title: string; said: string; ok: boolean } {
     const file = this.library.byCode(code);
     const line = file && this.add(file);
-    if (!line) return { title: code, said: `Not in ${this.library.name}`, ok: false };
+    if (!line) return { title: code, said: t`Not in ${this.library.name}`, ok: false };
     this.drawLines();
     const left = this.left(line);
-    return { title: line.title, said: [line.quantity > 1 ? `${line.quantity} in this order` : "In this order", line.text ? this.show(line.text) : "no price yet", left < 0 ? "more than there are" : ""].filter(Boolean).join(" · "), ok: true };
+    return { title: line.title, said: [line.quantity > 1 ? t`${line.quantity} in this order` : t("In this order"), line.text ? this.show(line.text) : t("no price yet"), left < 0 ? t("more than there are") : ""].filter(Boolean).join(" · "), ok: true };
   }
   private show(typed: string): string {
     const price = parseMoney(typed)?.price;
@@ -246,7 +247,7 @@ export class OrderModal extends Modal {
   private drawLines(): void {
     const { list, draft } = this;
     list.empty();
-    if (!draft.lines.length) list.createEl("p", { cls: "raf-empty", text: "Scan or find what you sell." });
+    if (!draft.lines.length) list.createEl("p", { cls: "raf-empty", text: t("Scan or find what you sell.") });
     for (const line of draft.lines) {
       const row = list.createDiv("raf-order-line");
       const name = row.createDiv("raf-order-name");
@@ -259,20 +260,20 @@ export class OrderModal extends Modal {
         b.addEventListener("click", () => set(line.quantity + by));
         return b;
       };
-      const less = step("minus", `One ${line.title} less`, -1);
-      const box = steps.createEl("input", { type: "number", attr: { min: "0", "aria-label": `How many of ${line.title}` } });
+      const less = step("minus", t`One ${line.title} less`, -1);
+      const box = steps.createEl("input", { type: "number", attr: { min: "0", "aria-label": t`How many of ${line.title}` } });
       box.inputMode = "numeric";
       box.addEventListener("change", () => set(Math.round(Number(box.value)) || 0));
-      step("plus", `One more ${line.title}`, 1);
-      const price = row.createEl("input", { type: "text", cls: "raf-order-price", placeholder: "Price", value: line.text, attr: { "aria-label": `Price of one ${line.title}` } });
+      step("plus", t`One more ${line.title}`, 1);
+      const price = row.createEl("input", { type: "text", cls: "raf-order-price", placeholder: t("Price"), value: line.text, attr: { "aria-label": t`Price of one ${line.title}` } });
       price.inputMode = "decimal";
       const sum = row.createDiv("raf-order-sum");
       const fill = () => {
         box.value = String(line.quantity);
-        less.setAttribute("aria-label", line.quantity > 1 ? `One ${line.title} less` : `Take ${line.title} out`);
+        less.setAttribute("aria-label", line.quantity > 1 ? t`One ${line.title} less` : t`Take ${line.title} out`);
         setIcon(less, line.quantity > 1 ? "minus" : "trash-2");
         const n = this.left(line);
-        left.setText(n === Infinity ? "Not in the inventory any more" : n < 0 ? `${line.quantity + n} in stock, so ${-n} too many` : `${n} left after this`);
+        left.setText(n === Infinity ? t("Not in the inventory any more") : n < 0 ? t`${line.quantity + n} in stock, so ${-n} too many` : t`${n} left after this`);
         left.toggleClass("is-wrong", n < 0);
         const one = parseMoney(line.text)?.price;
         sum.setText(one === undefined ? "–" : this.money(cents(one * line.quantity)));
@@ -307,12 +308,12 @@ export class OrderModal extends Modal {
   private drawPayment(el: HTMLElement): void {
     const { draft } = this;
     this.pay.clear();
-    el.createDiv({ cls: "raf-order-head", text: "Paid with" });
+    el.createDiv({ cls: "raf-order-head", text: t("Paid with") });
     const grid = el.createDiv("raf-order-methods");
     for (const m of METHODS) {
       const cell = grid.createDiv("raf-order-method");
-      const all = cell.createEl("button", { text: METHOD[m], type: "button", attr: { "aria-label": `Pay the rest: ${METHOD[m]}` } });
-      const input = cell.createEl("input", { type: "text", placeholder: "0", value: draft.given[m] ?? "", attr: { "aria-label": `Paid: ${METHOD[m]}` } });
+      const all = cell.createEl("button", { text: t(METHOD[m]), type: "button", attr: { "aria-label": t`Pay the rest: ${t(METHOD[m])}` } });
+      const input = cell.createEl("input", { type: "text", placeholder: "0", value: draft.given[m] ?? "", attr: { "aria-label": t`Paid: ${t(METHOD[m])}` } });
       input.inputMode = "decimal";
       this.pay.set(m, input);
       const set = (text: string) => {
@@ -329,7 +330,7 @@ export class OrderModal extends Modal {
         set(input.value);
       });
     }
-    el.createDiv({ cls: "raf-hub-hint", text: "Tap a name to put the rest there. For a split payment, type the first part and then tap the other one." });
+    el.createDiv({ cls: "raf-hub-hint", text: t("Tap a name to put the rest there. For a split payment, type the first part and then tap the other one.") });
     this.due = el.createDiv("raf-order-due");
   }
 
@@ -345,31 +346,31 @@ export class OrderModal extends Modal {
       r.createSpan({ text: name });
       r.createSpan({ text: this.money(n) });
     };
-    if (s.vat && !this.included) row("Before VAT", s.net);
-    if (s.vat && !this.included) row("VAT", s.vat);
-    row("Total", s.total, "is-total");
-    if (s.vat && this.included) row("VAT in it", s.vat);
+    if (s.vat && !this.included) row(t("Before VAT"), s.net);
+    if (s.vat && !this.included) row(t("VAT"), s.vat);
+    row(t("Total"), s.total, "is-total");
+    if (s.vat && this.included) row(t("VAT in it"), s.vat);
 
     let text = "";
     let wrong = false;
     try {
       const { change } = settle(s.total, given);
-      if (change) text = `Give back ${this.money(change)}`;
-      else if (s.due && s.paid) text = `${this.money(s.due)} still to pay`;
+      if (change) text = t`Give back ${this.money(change)}`;
+      else if (s.due && s.paid) text = t`${this.money(s.due)} still to pay`;
     } catch (e) {
       [text, wrong] = [(e as Error).message, true];
     }
     due.setText(text);
     due.toggleClass("is-wrong", wrong);
     go.disabled = !draft.lines.length || wrong;
-    go.setText(before ? "Save" : !draft.lines.length || !s.due ? "Sell" : s.paid ? "Sell, rest unpaid" : "Sell, not paid yet");
+    go.setText(before ? t("Save") : !draft.lines.length || !s.due ? t("Sell") : s.paid ? t("Sell, rest unpaid") : t("Sell, not paid yet"));
   }
 
   private async save(): Promise<void> {
     const { draft, before, library } = this;
     const open = draft.lines.find((l) => !parseMoney(l.text));
-    if (open) return void new Notice(open.text.trim() ? `The price of ${open.title} isn't a number.` : `Give ${open.title} a price first. It can be 0.`);
-    for (const m of METHODS) if (draft.given[m]?.trim() && !parseMoney(draft.given[m])) return void new Notice(`What was paid with ${METHOD[m].toLowerCase()} isn't a number.`);
+    if (open) return void new Notice(open.text.trim() ? t`The price of ${open.title} isn't a number.` : t`Give ${open.title} a price first. It can be 0.`);
+    for (const m of METHODS) if (draft.given[m]?.trim() && !parseMoney(draft.given[m])) return void new Notice(t`What was paid with ${small(t(METHOD[m]))} isn't a number.`);
     const { lines } = this;
     const now = new Date();
     const { total } = sumsOf({ lines, included: this.included, payments: {} });
@@ -395,14 +396,14 @@ export class OrderModal extends Modal {
       const { said } = this;
       setIcon(said.createSpan(), "check");
       const { total } = sumsOf(order);
-      said.createSpan({ text: [`Sold for ${this.money(total)}`, order.change ? `give back ${this.money(order.change)}` : "", stateOf(order) === "unpaid" ? "not fully paid yet" : ""].filter(Boolean).join(" · ") });
-      said.createEl("button", { text: "Show", type: "button" }).addEventListener("click", () => {
+      said.createSpan({ text: [t`Sold for ${this.money(total)}`, order.change ? t`give back ${this.money(order.change)}` : "", stateOf(order) === "unpaid" ? t("not fully paid yet") : ""].filter(Boolean).join(" · ") });
+      said.createEl("button", { text: t("Show"), type: "button" }).addEventListener("click", () => {
         this.close();
         void this.plugin.openBook(file);
       });
       this.contentEl.scrollTop = 0;
     } catch (e) {
-      new Notice(`Couldn't save it: ${(e as Error).message}`);
+      new Notice(t`Couldn't save it: ${(e as Error).message}`);
       this.go.disabled = false;
     }
   }

@@ -1,6 +1,7 @@
 import { BookData, compact, fold, htmlToText, httpsUrl, languageName, names, pagesOf, toIsbn13, yearOf } from "../book";
 import { getText } from "../http";
 import type { Provider } from "./types";
+import { t } from "../words";
 
 // Kitapyurdu has no public API, so this reads its web pages. The page
 // structure was learned from the Kitap plugin (MIT, github.com/m24ih/obsidian-kitap).
@@ -38,7 +39,7 @@ export const kitapyurdu: Provider = {
 
 export function parseResults(doc: Document): BookData[] {
   const cards = Array.from(doc.querySelectorAll(".ky-product"));
-  if (!cards.length && !textOf(doc.querySelector(".empty-products-container"))) throw new Error("The website has changed or refused access");
+  if (!cards.length && !textOf(doc.querySelector(".empty-products-container"))) throw new Error(t("The website has changed or refused access"));
   if (textOf(doc.querySelector(".empty-products-container"))) return [];
   return cards
     .map((card) => {

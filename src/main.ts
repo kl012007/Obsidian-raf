@@ -21,8 +21,10 @@ import { RafSettingTab } from "./settings";
 import { RafSettings, readSettings } from "./settings-data";
 import { SHELF, ShelfView } from "./shelf";
 import { Sync } from "./sync";
+import { type Language, speak, t } from "./words";
 
 export default class RafPlugin extends Plugin {
+  private ribbon?: HTMLElement;
   settings!: RafSettings;
   /** Everything in one library stays out of the others. The first is always there. */
   libraries: Library[] = [];
@@ -37,19 +39,20 @@ export default class RafPlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.settings = readSettings(await this.loadData());
+    speak(this.settings.language);
     this.arrange();
 
     const bases = this.registerBasesView(SHELF, {
-      name: "Shelf",
+      name: t("Shelf"),
       icon: "library",
       factory: (controller, el) => new ShelfView(controller, el, this),
       options: () => [
-        { type: "dropdown", key: "look", displayName: "Show", default: "covers", options: { covers: "Covers", spines: "Spines" } },
-        { type: "slider", key: "size", displayName: "Size", default: 150, min: 90, max: 260, step: 10 },
-        { type: "toggle", key: "captions", displayName: "Titles under covers", default: false },
+        { type: "dropdown", key: "look", displayName: t("Show"), default: "covers", options: { covers: t("Covers"), spines: t("Spines") } },
+        { type: "slider", key: "size", displayName: t("Size"), default: 150, min: 90, max: 260, step: 10 },
+        { type: "toggle", key: "captions", displayName: t("Titles under covers"), default: false },
       ],
     });
-    if (!bases) new Notice("Raf needs the Bases core plugin. Turn it on in Settings → Core plugins, then reload.");
+    if (!bases) new Notice(t("Raf needs the Bases core plugin. Turn it on in Settings → Core plugins, then reload."));
 
     this.registerView(HUB, (leaf) => new HubView(leaf, this));
     this.registerView(ORDERS, (leaf) => new OrdersView(leaf, this));
@@ -59,57 +62,8 @@ export default class RafPlugin extends Plugin {
       if (file) ctx.addChild(source.trim() === "order" ? new OrderCard(el, file, this) : new BookCard(el, source, file, this));
     });
 
-    this.addRibbonIcon("library", "Open your library", () => void this.openLibrary());
-    this.addCommand({ id: "open", name: "Open library", callback: () => void this.openLibrary() });
-    this.addCommand({
-      id: "switch",
-      name: "Open another library",
-      checkCallback: (checking) => {
-        if (this.libraries.length < 2) return false;
-        if (!checking) new SwitchModal(this).open();
-        return true;
-      },
-    });
-    this.addCommand({ id: "new-library", name: "New library", callback: () => this.newLibrary() });
-    this.addCommand({ id: "find", name: "Search your library", callback: () => this.openFind() });
-    this.addCommand({ id: "duplicates", name: "Show duplicates", callback: () => this.openFind(true) });
-    this.addCommand({ id: "scan", name: "Scan a barcode", callback: () => this.openScanner() });
-    this.addCommand({ id: "add", name: "Add something by name", callback: () => this.openSearch() });
-    this.addCommand({ id: "add-by-hand", name: "Add something yourself", callback: () => this.openForm({ source: "", kind: this.lastKind }) });
-    this.addCommand({ id: "scan-remote", name: "Open the scanner on connected devices", callback: () => this.sync.askForScanner() });
-    this.addCommand({ id: "hub", name: "Open scan hub", callback: () => void this.openHub() });
-    const selling = (id: string, name: string, run: () => void) =>
-      this.addCommand({
-        id,
-        name,
-        checkCallback: (checking) => {
-          if (!this.inventories.length) return false;
-          if (!checking) run();
-          return true;
-        },
-      });
-    selling("order", "New order", () => this.openOrder());
-    selling("orders", "Open orders", () => void this.openOrders());
-    this.addCommand({ id: "import", name: "Import a list", callback: () => this.openImport() });
-    this.addCommand({ id: "export", name: "Export the library", callback: () => this.openExport() });
-    this.addCommand({
-      id: "export-saved",
-      name: "Run a saved export",
-      checkCallback: (checking) => {
-        if (!this.settings.exports.length) return false;
-        if (!checking) new SavedExportModal(this).open();
-        return true;
-      },
-    });
-    this.addCommand({ id: "sync", name: "Sync now", callback: () => this.syncNow() });
-    this.addBookCommand("refresh", "Fill in this note's missing details", (file) => void this.refresh(file));
-    this.addBookCommand("edit", "Edit this note's details and cover", (file) => this.openForm(file));
-    this.addBookCommand("purchase", "Tags, price and bill of each copy", (file) => this.openPurchases(file), (library) => !library.inventory);
-    this.addBookCommand("sell", "Sell this", (file) => this.openOrder(file), (library) => library.inventory);
-    this.addBookCommand("files", "Link files to this note", (file) => this.openFiles(file));
-    this.addBookCommand("template", "Add a template to this note", (file) =>
-      new TemplateModal(this, (name) => void this.libraryOf(file).useTemplate(file, name), this.libraryOf(file)).open()
-    );
+    this.ribbon = this.addRibbonIcon("library", t("Open your library"), () => void this.openLibrary());
+    this.addCommands();
     this.tidy();
     this.register(() => document.body.removeClass("raf-tidy-pages"));
     this.addSettingTab(new RafSettingTab(this.app, this));
@@ -159,6 +113,74 @@ export default class RafPlugin extends Plugin {
       sync.detach();
     }
     for (const l of this.libraries) l.stop();
+  }
+
+  /** Under the same ids, so that hotkeys stay when the names change. */
+  private addCommands(): void {
+    this.addCommand({ id: "open", name: t("Open library"), callback: () => void this.openLibrary() });
+    this.addCommand({
+      id: "switch",
+      name: t("Open another library"),
+      checkCallback: (checking) => {
+        if (this.libraries.length < 2) return false;
+        if (!checking) new SwitchModal(this).open();
+        return true;
+      },
+    });
+    this.addCommand({ id: "new-library", name: t("New library"), callback: () => this.newLibrary() });
+    this.addCommand({ id: "find", name: t("Search your library"), callback: () => this.openFind() });
+    this.addCommand({ id: "duplicates", name: t("Show duplicates"), callback: () => this.openFind(true) });
+    this.addCommand({ id: "scan", name: t("Scan a barcode"), callback: () => this.openScanner() });
+    this.addCommand({ id: "add", name: t("Add something by name"), callback: () => this.openSearch() });
+    this.addCommand({ id: "add-by-hand", name: t("Add something yourself"), callback: () => this.openForm({ source: "", kind: this.lastKind }) });
+    this.addCommand({ id: "scan-remote", name: t("Open the scanner on connected devices"), callback: () => this.sync.askForScanner() });
+    this.addCommand({ id: "hub", name: t("Open scan hub"), callback: () => void this.openHub() });
+    const selling = (id: string, name: string, run: () => void) =>
+      this.addCommand({
+        id,
+        name,
+        checkCallback: (checking) => {
+          if (!this.inventories.length) return false;
+          if (!checking) run();
+          return true;
+        },
+      });
+    selling("order", t("New order"), () => this.openOrder());
+    selling("orders", t("Open orders"), () => void this.openOrders());
+    this.addCommand({ id: "import", name: t("Import a list"), callback: () => this.openImport() });
+    this.addCommand({ id: "export", name: t("Export the library"), callback: () => this.openExport() });
+    this.addCommand({
+      id: "export-saved",
+      name: t("Run a saved export"),
+      checkCallback: (checking) => {
+        if (!this.settings.exports.length) return false;
+        if (!checking) new SavedExportModal(this).open();
+        return true;
+      },
+    });
+    this.addCommand({ id: "sync", name: t("Sync now"), callback: () => this.syncNow() });
+    this.addBookCommand("refresh", t("Fill in this note's missing details"), (file) => void this.refresh(file));
+    this.addBookCommand("edit", t("Edit this note's details and cover"), (file) => this.openForm(file));
+    this.addBookCommand("purchase", t("Tags, price and bill of each copy"), (file) => this.openPurchases(file), (library) => !library.inventory);
+    this.addBookCommand("sell", t("Sell this"), (file) => this.openOrder(file), (library) => library.inventory);
+    this.addBookCommand("files", t("Link files to this note"), (file) => this.openFiles(file));
+    this.addBookCommand("template", t("Add a template to this note"), (file) =>
+      new TemplateModal(this, (name) => void this.libraryOf(file).useTemplate(file, name), this.libraryOf(file)).open()
+    );
+  }
+
+  async speak(language: Language): Promise<void> {
+    await this.save({ language });
+    speak(language);
+    this.ribbon?.setAttribute("aria-label", t("Open your library"));
+    this.addCommands();
+    this.sync.trigger("language");
+    for (const type of [HUB, ORDERS]) {
+      for (const leaf of this.app.workspace.getLeavesOfType(type)) {
+        await leaf.setViewState({ type: "empty" });
+        await leaf.setViewState({ type });
+      }
+    }
   }
 
   async save(change: Partial<RafSettings>): Promise<void> {
@@ -231,10 +253,10 @@ export default class RafPlugin extends Plugin {
     sync?.detach();
     try {
       const n = await library.moveFrom(folder);
-      new Notice(`Moved ${n} note${n === 1 ? "" : "s"} to ${library.name}`);
+      new Notice(t`Moved ${n} note${n === 1 ? "" : "s"} to ${library.name}`);
     } catch (e) {
       console.error("Raf: could not move everything", folder, e);
-      new Notice(`Couldn't move everything: ${(e as Error).message}`);
+      new Notice(t`Couldn't move everything: ${(e as Error).message}`);
     } finally {
       library.changed();
       sync?.attach();
@@ -246,7 +268,7 @@ export default class RafPlugin extends Plugin {
     const config = this.settings.libraries.find((l) => l.id === library.id);
     try {
       if (config) await this.change({ ...config, folder });
-      new Notice(`“${library.name}” is in ${folder} now`);
+      new Notice(t`“${library.name}” is in ${folder} now`);
     } catch (e) {
       new Notice((e as Error).message);
     }
@@ -371,7 +393,7 @@ export default class RafPlugin extends Plugin {
   get deviceName(): string {
     const link = (this.app as unknown as { plugins: { plugins: Record<string, { deviceName?: unknown } | undefined> } }).plugins.plugins["lan-link"];
     if (typeof link?.deviceName === "string" && link.deviceName) return link.deviceName;
-    return Platform.isTablet ? "Tablet" : Platform.isMobile ? "Phone" : "Computer";
+    return Platform.isTablet ? t("Tablet") : Platform.isMobile ? t("Phone") : t("Computer");
   }
 
   get inventories(): Library[] {
@@ -380,7 +402,7 @@ export default class RafPlugin extends Plugin {
 
   /** A new order with this in it, or one to change. */
   openOrder(file?: TFile, library = file ? this.libraryOf(file) : this.library.inventory ? this.library : this.inventories[0]): void {
-    if (!library?.inventory) return void new Notice("Make a library an inventory first, in Raf's settings.");
+    if (!library?.inventory) return void new Notice(t("Make a library an inventory first, in Raf's settings."));
     this.choose(library.id);
     this.order?.close();
     this.order = new OrderModal(this, library, file);
@@ -392,7 +414,7 @@ export default class RafPlugin extends Plugin {
     const library = this.libraryById(offer.id);
     if (library?.inventory) return this.openOrder(undefined, library);
     if (library || !offer.inventory) return;
-    new Notice(`Add “${offer.name}” to take orders for ${from}`);
+    new Notice(t`Add “${offer.name}” to take orders for ${from}`);
     new LibraryModal(this, null, () => {
       const added = this.libraryById(offer.id);
       if (added) this.openOrder(undefined, added);
@@ -457,10 +479,10 @@ export default class RafPlugin extends Plugin {
   }
 
   private async refresh(file: TFile): Promise<void> {
-    const busy = new Notice("Looking it up…", 0);
+    const busy = new Notice(t("Looking it up…"), 0);
     try {
       const n = await this.libraryOf(file).refresh(file);
-      new Notice(n ? `Filled in ${n} detail${n > 1 ? "s" : ""}` : "Nothing was missing that a source knows");
+      new Notice(n ? t`Filled in ${n} detail${n > 1 ? "s" : ""}` : t("Nothing was missing that a source knows"));
     } catch (e) {
       new Notice((e as Error).message);
     } finally {
@@ -472,7 +494,7 @@ export default class RafPlugin extends Plugin {
 class TemplateModal extends FuzzySuggestModal<string> {
   constructor(plugin: RafPlugin, private done: (name: string) => void, private library: Library) {
     super(plugin.app);
-    this.setPlaceholder("Adds the template's missing sections. Nothing you wrote is changed.");
+    this.setPlaceholder(t("Adds the template's missing sections. Nothing you wrote is changed."));
   }
   getItems(): string[] {
     return this.library.templateNames();

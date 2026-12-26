@@ -5,13 +5,14 @@ import { LabelEditor } from "./label-editor";
 import type RafPlugin from "./main";
 import { DuplicateModal } from "./find-modal";
 import type { AddResult } from "./library";
+import { t } from "./words";
 
-const STATE_TEXT: Record<AddResult["state"], string> = {
-  added: "Added",
-  exists: "Duplicate: already on your shelf",
-  missing: "No source knows this one",
-  failed: "Couldn't look it up",
-};
+const stateText = (state: AddResult["state"]): string => ({
+  added: t("Added"),
+  exists: t("Duplicate: already on your shelf"),
+  missing: t("No source knows this one"),
+  failed: t("Couldn't look it up"),
+})[state];
 
 /** Someone who wants to know what is scanned, instead of adding it to the library. */
 export interface Selling {
@@ -40,13 +41,13 @@ export class ScanModal extends Modal {
   onOpen(): void {
     const { settings } = this.plugin;
     this.modalEl.addClass("raf-scan");
-    this.setTitle(this.selling ? "Scan what you sell" : "Scan a barcode");
+    this.setTitle(this.selling ? t("Scan what you sell") : t("Scan a barcode"));
 
     const into = this.contentEl.createDiv();
     this.frame = this.contentEl.createDiv("raf-scan-frame");
     const video = this.frame.createEl("video");
     this.frame.createDiv("raf-scan-line");
-    this.hint = this.contentEl.createEl("p", { cls: "raf-scan-hint", text: "Starting the camera…" });
+    this.hint = this.contentEl.createEl("p", { cls: "raf-scan-hint", text: t("Starting the camera…") });
 
     const photo = this.contentEl.createEl("input", { type: "file" });
     photo.accept = "image/*";
@@ -59,12 +60,12 @@ export class ScanModal extends Modal {
     });
     const button = this.contentEl.createEl("button", { cls: "raf-scan-photo" });
     setIcon(button.createSpan(), "camera");
-    button.createSpan({ text: Platform.isMobile ? "Take a photo of the barcode" : "Choose a photo" });
+    button.createSpan({ text: Platform.isMobile ? t("Take a photo of the barcode") : t("Choose a photo") });
     button.addEventListener("click", () => photo.click());
 
     const none = this.contentEl.createEl("button", { cls: "raf-scan-photo" });
     setIcon(none.createSpan(), this.selling ? "check" : "search");
-    none.createSpan({ text: this.selling ? "Done" : "It has no barcode" });
+    none.createSpan({ text: this.selling ? t("Done") : t("It has no barcode") });
     none.addEventListener("click", () => {
       this.close();
       if (!this.selling) this.plugin.openSearch();
@@ -73,11 +74,11 @@ export class ScanModal extends Modal {
     this.results = this.contentEl.createDiv("raf-scan-results");
 
     if (!this.selling) this.adding(into);
-    new Setting(this.contentEl).setName("Only barcodes").setDesc("Ignore QR codes.").addToggle((t) =>
+    new Setting(this.contentEl).setName(t("Only barcodes")).setDesc(t("Ignore QR codes.")).addToggle((t) =>
       t.setValue(settings.onlyBarcodes).onChange((v) => void this.plugin.save({ onlyBarcodes: v }))
     );
     if (!this.selling) {
-      new Setting(this.contentEl).setName("Keep scanning").setDesc("Stay open to add several things.").addToggle((t) =>
+      new Setting(this.contentEl).setName(t("Keep scanning")).setDesc(t("Stay open to add several things.")).addToggle((t) =>
         t.setValue(settings.keepScanning).onChange((v) => void this.plugin.save({ keepScanning: v }))
       );
     }
@@ -85,20 +86,20 @@ export class ScanModal extends Modal {
     const submit = () => {
       const code = toCode(typed);
       if (code) void this.found(code);
-      else this.say("That isn't a complete code. Check the digits.");
+      else this.say(t("That isn't a complete code. Check the digits."));
     };
     new Setting(this.contentEl)
-      .addText((t) => {
-        t.setPlaceholder("Or type the number").onChange((v) => (typed = v));
-        t.inputEl.inputMode = "numeric";
-        t.inputEl.addEventListener("keydown", (e) => {
+      .addText((field) => {
+        field.setPlaceholder(t("Or type the number")).onChange((v) => (typed = v));
+        field.inputEl.inputMode = "numeric";
+        field.inputEl.addEventListener("keydown", (e) => {
           if (e.key !== "Enter") return;
           // Or the same key press also reaches the first button of the window that opens next.
           e.preventDefault();
           submit();
         });
       })
-      .addButton((b) => b.setButtonText("Add").onClick(submit));
+      .addButton((b) => b.setButtonText(t("Add")).onClick(submit));
 
     void this.start(video, button);
   }
@@ -107,15 +108,15 @@ export class ScanModal extends Modal {
   private adding(into: HTMLElement): void {
     const { sync } = this.plugin;
     const labels = this.contentEl.createDiv("raf-scan-labels");
-    labels.createDiv({ cls: "raf-scan-state", text: "Write on every scan" });
+    labels.createDiv({ cls: "raf-scan-state", text: t("Write on every scan") });
     this.labels = new LabelEditor(labels, { get: () => sync.labelsOf(sync.me).list, set: (list) => sync.setLabels(sync.me, list) });
     const targets = this.contentEl.createDiv();
     const choose = () => {
       this.pickLibrary(into);
       targets.empty();
-      if (sync.away) targets.createDiv({ cls: "raf-scan-away", text: `Not connected to ${sync.away}. Until it is, what you scan is added here.` });
+      if (sync.away) targets.createDiv({ cls: "raf-scan-away", text: t`Not connected to ${sync.away}. Until it is, what you scan is added here.` });
       for (const peer of sync.ready) {
-        new Setting(targets).setName(`Send to ${peer.name}`).setDesc("What you scan is added there instead of here.").addToggle((t) =>
+        new Setting(targets).setName(t`Send to ${peer.name}`).setDesc(t("What you scan is added there instead of here.")).addToggle((t) =>
           t.setValue(sync.target === peer).onChange((v) => sync.sendScansTo(v ? peer : null))
         );
       }
@@ -139,7 +140,7 @@ export class ScanModal extends Modal {
     const list = target ? target.libraries : plugin.libraries;
     // Also with a single one there, so that it is clear where a scan goes.
     if (!list.length || (list.length < 2 && plugin.libraries.length < 2)) return;
-    new Setting(el).setName(target ? `Add to, on ${target.name}` : "Add to").setClass("raf-library-pick").addDropdown((d) => {
+    new Setting(el).setName(target ? t`Add to, on ${target.name}` : t("Add to")).setClass("raf-library-pick").addDropdown((d) => {
       for (const l of list) d.addOption(l.id, l.name);
       d.setValue(target ? sync.libraryFor(sync.me, list) : plugin.library.id).onChange((id) => (target ? sync.setLibraryFor(sync.me, id) : plugin.choose(id)));
     });
@@ -171,7 +172,7 @@ export class ScanModal extends Modal {
         this.stream = null;
         this.frame.hide();
         button.addClass("mod-cta");
-        this.say("The camera stopped, maybe because another app uses it. Open the scanner again, or use a photo.");
+        this.say(t("The camera stopped, maybe because another app uses it. Open the scanner again, or use a photo."));
       });
       await video.play();
     } catch {
@@ -179,10 +180,10 @@ export class ScanModal extends Modal {
       if (this.done) return;
       this.frame.hide();
       button.addClass("mod-cta");
-      this.say(Platform.isAndroidApp ? "Obsidian on Android can't show live video, so take a photo of the barcode." : "No camera available. Use a photo or type the number.");
+      this.say(Platform.isAndroidApp ? t("Obsidian on Android can't show live video, so take a photo of the barcode.") : t("No camera available. Use a photo or type the number."));
       return;
     }
-    this.say("Point the camera at the barcode on the back.");
+    this.say(t("Point the camera at the barcode on the back."));
     const ctx = createEl("canvas").getContext("2d", { willReadFrequently: true });
     const reader = new LiveReader();
     while (!this.done && this.stream && ctx) {
@@ -198,12 +199,12 @@ export class ScanModal extends Modal {
   }
 
   private async readPhoto(file: File): Promise<void> {
-    this.say("Reading the photo…");
+    this.say(t("Reading the photo…"));
     const codes = await decodePhoto(file, this.plugin.settings.onlyBarcodes).catch(() => []);
     if (this.done) return;
     this.last = { code: "", at: 0 };
     if (codes.length) this.read(codes);
-    else this.say("No barcode found in that photo. Fill most of the picture with it, hold steady and try again.");
+    else this.say(t("No barcode found in that photo. Fill most of the picture with it, hold steady and try again."));
   }
 
   private read(codes: string[]): void {
@@ -214,7 +215,7 @@ export class ScanModal extends Modal {
     this.last = { code, at: Date.now() };
     if (repeat) return;
     if (known) void this.found(known);
-    else this.say("There is no ISBN or barcode number in that code.");
+    else this.say(t("There is no ISBN or barcode number in that code."));
   }
 
   private async found(code: string, another?: true): Promise<void> {
@@ -228,24 +229,24 @@ export class ScanModal extends Modal {
       this.results.prepend(row);
       row.createDiv({ cls: "raf-scan-title", text: title });
       row.createDiv({ cls: "raf-scan-state", text: said });
-      return this.say(ok ? "Got it. Next one…" : "Scan another one.");
+      return this.say(ok ? t("Got it. Next one…") : t("Scan another one."));
     }
     const keep = this.plugin.settings.keepScanning;
     const { target } = this.plugin.sync;
-    this.say(keep || target ? "Got it. Next one…" : "Got it.");
+    this.say(keep || target ? t("Got it. Next one…") : t("Got it."));
 
     const row = createDiv("raf-scan-result is-busy");
     this.results.prepend(row);
     const title = row.createDiv({ cls: "raf-scan-title", text: code });
-    const state = row.createDiv({ cls: "raf-scan-state", text: target ? `Sent to ${target.name}…` : "Looking it up…" });
+    const state = row.createDiv({ cls: "raf-scan-state", text: target ? t`Sent to ${target.name}…` : t("Looking it up…") });
     const result = await this.plugin.sync.scan(code, another);
     row.removeClass("is-busy");
     row.addClass(`is-${result.state}`);
     const where = !target && result.file && this.plugin.libraries.length > 1 ? ` · ${this.plugin.libraryOf(result.file).name}` : "";
     const inventory = result.file ? this.plugin.libraryOf(result.file).inventory : false;
     const counted = result.copies !== undefined;
-    const now = (n: number) => (inventory ? `Now ${n} in stock` : n > 1 ? `Duplicate: now ${n} copies` : "1 copy");
-    const said = result.message ?? (result.copies !== undefined ? now(result.copies) : STATE_TEXT[result.state]) + where;
+    const now = (n: number) => (inventory ? t`Now ${n} in stock` : n > 1 ? t`Duplicate: now ${n} copies` : t("1 copy"));
+    const said = result.message ?? (result.copies !== undefined ? now(result.copies) : stateText(result.state)) + where;
     title.setText(result.title ?? code);
     state.setText(said);
     if (this.done && !result.file) new Notice(`${result.title ?? code}: ${said}`);
@@ -259,15 +260,15 @@ export class ScanModal extends Modal {
       if (!keep && !this.done) {
         this.close();
         if (result.state === "exists" && !counted) return new DuplicateModal(this.plugin, file).open();
-        if (counted) new Notice(`${result.title ?? code}: now ${result.copies} ${inventory ? "in stock" : "copies"}`);
+        if (counted) new Notice(t`${result.title ?? code}: now ${result.copies} ${inventory ? t("in stock") : t("copies")}`);
         void this.plugin.openBook(file);
       }
     }
     if (result.state === "exists") {
-      const more = row.createEl("button", { text: !counted ? "Add another copy" : inventory ? "Don't count this one" : "Not another copy" });
+      const more = row.createEl("button", { text: !counted ? t("Add another copy") : inventory ? t("Don't count this one") : t("Not another copy") });
       if (counted && !file) more.remove();
       if (counted && file && !inventory) {
-        const tag = row.createEl("button", { text: "Tag this copy" });
+        const tag = row.createEl("button", { text: t("Tag this copy") });
         more.addEventListener("click", () => tag.remove());
         tag.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -281,12 +282,12 @@ export class ScanModal extends Modal {
         if (file) void this.plugin.libraryOf(file).addCopy(file, -1).then((n) => state.setText(now(n)));
       });
     } else if (result.state === "missing") {
-      const search = row.createEl("button", { text: "Search by name" });
+      const search = row.createEl("button", { text: t("Search by name") });
       search.addEventListener("click", () => {
         this.close();
         this.plugin.openSearch("", code);
       });
-      const byHand = row.createEl("button", { text: "Add it yourself" });
+      const byHand = row.createEl("button", { text: t("Add it yourself") });
       byHand.addEventListener("click", () => {
         this.close();
         this.plugin.openForm(withCode({ source: "", kind: toIsbn13(code) ? "book" : "movie" }, code));

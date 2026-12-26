@@ -3,6 +3,7 @@ import { fold } from "./book";
 import { Kind, KINDS } from "./kinds";
 import { parseRate } from "./order";
 import { codeOfCurrency } from "./purchase";
+import { t } from "./words";
 
 /** What a library is for. The same on every device, so whoever changed it last decides. */
 export interface Use {
@@ -100,9 +101,9 @@ export const folderFor = (name: string): string => cleanName(name).replace(/[\\/
 /** Checks what was typed. Returns the folder, or throws what is wrong with it. */
 export function checkFolder(typed: string, others: LibraryConfig[]): string {
   const folder = normalizePath(typed.trim());
-  if (!folder || folder === "/" || folder.split("/").some((p) => !p || p.startsWith("."))) throw new Error("Choose a folder that isn't hidden.");
+  if (!folder || folder === "/" || folder.split("/").some((p) => !p || p.startsWith("."))) throw new Error(t("Choose a folder that isn't hidden."));
   const [mine, clash] = [`${folder.toLowerCase()}/`, others.find((o) => `${o.folder.toLowerCase()}/`.startsWith(`${folder.toLowerCase()}/`) || `${folder.toLowerCase()}/`.startsWith(`${o.folder.toLowerCase()}/`))];
-  if (clash) throw new Error(mine === `${clash.folder.toLowerCase()}/` ? `“${clash.name}” uses that folder already.` : `Libraries can't be inside each other, and “${clash.name}” is in ${clash.folder}.`);
+  if (clash) throw new Error(mine === `${clash.folder.toLowerCase()}/` ? t`“${clash.name}” uses that folder already.` : t`Libraries can't be inside each other, and “${clash.name}” is in ${clash.folder}.`);
   return folder;
 }
 
@@ -117,7 +118,7 @@ export function newLibrary(all: LibraryConfig[], name: string, folder = folderFo
 
 export function checkName(name: string, others: LibraryConfig[]): string {
   const clean = cleanName(name);
-  if (!clean) throw new Error("Give it a name first.");
-  if (others.some((o) => fold(o.name) === fold(clean))) throw new Error(`There is a library called “${clean}” already.`);
+  if (!clean) throw new Error(t("Give it a name first."));
+  if (others.some((o) => fold(o.name) === fold(clean))) throw new Error(t`There is a library called “${clean}” already.`);
   return clean;
 }

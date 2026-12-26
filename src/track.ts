@@ -1,5 +1,6 @@
 import { KIND, toKind } from "./kinds";
 import type { Props } from "./sync-core";
+import { t } from "./words";
 
 /** What someone counts while they read or watch. `total` is 0 if nobody knows, as for a series that isn't finished. */
 export interface Reach {
@@ -41,7 +42,7 @@ export function seasonAt(lengths: unknown, episode: number): string {
   let left = episode;
   for (const [i, n] of list.entries()) {
     if (!n) return "";
-    if (left > 0 && left <= n) return `Season ${i + 1}, episode ${left}`;
+    if (left > 0 && left <= n) return t`Season ${i + 1}, episode ${left}`;
     left -= n;
   }
   return "";

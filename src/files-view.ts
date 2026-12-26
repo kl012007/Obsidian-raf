@@ -3,6 +3,7 @@ import { Found, locate, openOutside, opensHere, showInFolder } from "./disk";
 import { KIND, toKind } from "./kinds";
 import type RafPlugin from "./main";
 import { clock, Media, readMedia } from "./media";
+import { t } from "./words";
 
 const ICON = { read: "book-open", audio: "music", video: "film" } as const;
 const PLAYED = "raf-played";
@@ -42,7 +43,7 @@ export class FilesView {
     for (const { m, f } of all) this.row(m, f);
     const add = el.createEl("button", { cls: "raf-files-add" });
     setIcon(add.createSpan(), "paperclip");
-    add.createSpan({ text: all.length ? "Link more files" : KIND[toKind(props.type) ?? "book"].linkFile });
+    add.createSpan({ text: all.length ? t("Link more files") : t(KIND[toKind(props.type) ?? "book"].linkFile) });
     add.addEventListener("click", () => this.plugin.openFiles(this.file));
   }
 
@@ -70,25 +71,25 @@ export class FilesView {
     text.createDiv({ cls: "raf-file-name", text: m.name });
     const about = text.createDiv("raf-file-about");
     if (!f) {
-      about.setText("Not on this device");
+      about.setText(t("Not on this device"));
       main.disabled = true;
     } else if (m.type === "read") main.addEventListener("click", () => void this.open(m, f, opensHere(this.plugin.app, f)));
     else {
       const at = this.played()[m.raw];
-      if (at) about.setText(`Stopped at ${clock(at)}`);
+      if (at) about.setText(t`Stopped at ${clock(at)}`);
       const n = this.tracks.push({ m, f, row }) - 1;
       main.addEventListener("click", () => this.play(n));
     }
-    const more = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": `More for ${m.name}` } });
+    const more = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": t`More for ${m.name}` } });
     setIcon(more, "more-vertical");
     more.addEventListener("click", (e) => {
       const menu = new Menu();
       if (f) {
-        if (opensHere(this.plugin.app, f)) menu.addItem((i) => i.setTitle("Open in a new tab").setIcon("file").onClick(() => void this.open(m, f, true)));
-        menu.addItem((i) => i.setTitle("Open in another app").setIcon("external-link").onClick(() => void this.open(m, f, false)));
-        if (Platform.isDesktopApp) menu.addItem((i) => i.setTitle("Show in folder").setIcon("folder-open").onClick(() => showInFolder(this.plugin.app, m, f)));
+        if (opensHere(this.plugin.app, f)) menu.addItem((i) => i.setTitle(t("Open in a new tab")).setIcon("file").onClick(() => void this.open(m, f, true)));
+        menu.addItem((i) => i.setTitle(t("Open in another app")).setIcon("external-link").onClick(() => void this.open(m, f, false)));
+        if (Platform.isDesktopApp) menu.addItem((i) => i.setTitle(t("Show in folder")).setIcon("folder-open").onClick(() => showInFolder(this.plugin.app, m, f)));
       }
-      menu.addItem((i) => i.setTitle("Remove this link").setIcon("unlink").onClick(() => void this.plugin.libraryOf(this.file).unlink(this.file, m.raw)));
+      menu.addItem((i) => i.setTitle(t("Remove this link")).setIcon("unlink").onClick(() => void this.plugin.libraryOf(this.file).unlink(this.file, m.raw)));
       menu.showAtMouseEvent(e);
     });
   }
@@ -97,26 +98,26 @@ export class FilesView {
     this.player?.pause();
     if (here && f.file) return this.plugin.app.workspace.getLeaf("tab").openFile(f.file);
     const wrong = await openOutside(this.plugin.app, m, f);
-    if (wrong) new Notice(`Couldn't open ${m.name}: ${wrong}`);
+    if (wrong) new Notice(t`Couldn't open ${m.name}: ${wrong}`);
   }
 
   // Playing
 
   private play(n: number): void {
-    const t = this.tracks[n];
-    if (!t) return;
+    const track = this.tracks[n];
+    if (!track) return;
     if (n === this.now && this.player) return void (this.player.paused ? this.start() : this.player.pause());
     this.stop();
     this.note.empty();
     this.now = n;
     this.tracks.forEach((x, i) => x.row.toggleClass("is-playing", i === n));
     this.leaf = this.el.closest<HTMLElement>(".workspace-leaf") ?? this.leaf;
-    const player = (this.player = this.box.createEl(t.m.type === "video" ? "video" : "audio", { attr: { controls: "", preload: "metadata", playsinline: "" } }));
+    const player = (this.player = this.box.createEl(track.m.type === "video" ? "video" : "audio", { attr: { controls: "", preload: "metadata", playsinline: "" } }));
     player.addEventListener("loadedmetadata", () => {
-      const at = this.played()[t.m.raw];
+      const at = this.played()[track.m.raw];
       if (at && at < player.duration - 5) player.currentTime = at;
       // Sound only: Obsidian knows the container but not the picture in it.
-      if (t.m.type === "video" && !(player as HTMLVideoElement).videoWidth) this.cannot(t.m, t.f, "Obsidian can't show the picture of this file.");
+      if (track.m.type === "video" && !(player as HTMLVideoElement).videoWidth) this.cannot(track.m, track.f, t("Obsidian can't show the picture of this file."));
     });
     player.addEventListener("timeupdate", () => Date.now() - this.saved > 5000 && !player.paused && this.remember());
     player.addEventListener("play", () => {
@@ -127,15 +128,15 @@ export class FilesView {
     player.addEventListener("pause", () => {
       this.remember();
       // Obsidian takes the page of a hidden tab apart, which pauses it. Music goes on until the note is closed.
-      if (t.m.type === "audio" && this.player === player && playing === player && !player.ended && !player.isConnected && this.leaf && !this.leaf.isShown()) this.start();
+      if (track.m.type === "audio" && this.player === player && playing === player && !player.ended && !player.isConnected && this.leaf && !this.leaf.isShown()) this.start();
     });
     player.addEventListener("ended", () => {
       this.remember();
       const next = this.tracks[n + 1];
-      if (next?.m.type === "audio" && t.m.type === "audio") this.play(n + 1);
+      if (next?.m.type === "audio" && track.m.type === "audio") this.play(n + 1);
     });
-    player.addEventListener("error", () => this.player === player && this.cannot(t.m, t.f, "Obsidian can't play this file."));
-    player.src = t.f.src;
+    player.addEventListener("error", () => this.player === player && this.cannot(track.m, track.f, t("Obsidian can't play this file.")));
+    player.src = track.f.src;
     this.start();
   }
 
@@ -147,7 +148,7 @@ export class FilesView {
   private cannot(m: Media, f: Found, text: string): void {
     this.note.empty();
     this.note.createSpan({ text });
-    this.note.createEl("button", { text: "Open in another app" }).addEventListener("click", () => void this.open(m, f, false));
+    this.note.createEl("button", { text: t("Open in another app") }).addEventListener("click", () => void this.open(m, f, false));
   }
 
   private played(): Record<string, number> {

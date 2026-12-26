@@ -11,6 +11,7 @@ import type RafPlugin from "./main";
 import { TRACKING } from "./order";
 import { safeName } from "./sync-core";
 import { today } from "./template";
+import { t } from "./words";
 
 const copy = (p: Plan): Plan => JSON.parse(JSON.stringify(p)) as Plan;
 
@@ -46,8 +47,8 @@ async function run(library: Library, plan: Plan, entries: Entry[], title: string
   return { file, count: entries.length, missing };
 }
 
-const things = (n: number): string => `${n} item${n === 1 ? "" : "s"}`;
-const titleFor = (plan: Plan, library: Library, name?: string): string => safeName(`${name ?? (plan.kinds.length === 1 ? KIND[plan.kinds[0]].many : library.name)} ${today()}`);
+const things = (n: number): string => t`${n} item${n === 1 ? "" : "s"}`;
+const titleFor = (plan: Plan, library: Library, name?: string): string => safeName(`${name ?? (plan.kinds.length === 1 ? t(KIND[plan.kinds[0]].many) : library.name)} ${today()}`);
 
 /** Chooses what to export and how. `shown` is what the shelf shows at the moment. */
 export class ExportModal extends Modal {
@@ -77,7 +78,7 @@ export class ExportModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("raf-export");
-    this.setTitle("Export");
+    this.setTitle(t("Export"));
     libraryPicker(this.contentEl, this.plugin, () => {
       this.close();
       new ExportModal(this.plugin).open();
@@ -85,7 +86,7 @@ export class ExportModal extends Modal {
     this.body = this.contentEl.createDiv();
     const foot = this.contentEl.createDiv("raf-export-foot");
     this.total = foot.createDiv("raf-total");
-    this.go = foot.createEl("button", { cls: "mod-cta", text: "Export" });
+    this.go = foot.createEl("button", { cls: "mod-cta", text: t("Export") });
     this.go.addEventListener("click", () => void this.export());
     this.draw();
   }
@@ -138,9 +139,9 @@ export class ExportModal extends Modal {
 
     const { exports } = this.plugin.settings;
     if (exports.length) {
-      const h = heading("Saved");
+      const h = heading(t("Saved"));
       if (this.saved) {
-        const b = h.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": `Forget ${this.saved}` } });
+        const b = h.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": t`Forget ${this.saved}` } });
         setIcon(b, "trash-2");
         b.addEventListener("click", () => {
           void this.plugin.save({ exports: exports.filter((x) => x.name !== this.saved) });
@@ -156,14 +157,14 @@ export class ExportModal extends Modal {
     }
 
     // What
-    heading("What");
-    this.pills(el, KINDS.map((k) => [k, `${KIND[k].many} ${this.entries.filter((e) => e.kind === k).length}`]), (k) => plan.kinds.includes(k), (k) => {
+    heading(t("What"));
+    this.pills(el, KINDS.map((k) => [k, `${t(KIND[k].many)} ${this.entries.filter((e) => e.kind === k).length}`]), (k) => plan.kinds.includes(k), (k) => {
       // With all of them on, tapping one means only that one.
       plan.kinds = plan.kinds.length === KINDS.length ? [k] : KINDS.filter((x) => (x === k) !== plan.kinds.includes(x));
       plan.statuses = plan.statuses.filter((s) => this.statuses().includes(s));
     });
     if (this.shown && this.shown.length < this.entries.length) {
-      new Setting(el).setName(`Only what the shelf shows (${this.shown.length})`).addToggle((t) =>
+      new Setting(el).setName(t`Only what the shelf shows (${this.shown.length})`).addToggle((t) =>
         t.setValue(this.onlyShown).onChange((v) => {
           this.onlyShown = v;
           this.draw();
@@ -172,17 +173,17 @@ export class ExportModal extends Modal {
     }
     const statuses = this.statuses();
     if (statuses.length > 1 || plan.statuses.length) {
-      heading("Status", plan.statuses.length ? "" : "All");
-      this.pills(el, statuses.map((s) => [s, s || "No status"]), (s) => plan.statuses.includes(s), (s) => (plan.statuses = toggled(plan.statuses, s)));
+      heading(t("Status"), plan.statuses.length ? "" : t("All"));
+      this.pills(el, statuses.map((s) => [s, t(s) || t("No status")]), (s) => plan.statuses.includes(s), (s) => (plan.statuses = toggled(plan.statuses, s)));
     }
-    heading("Only if");
+    heading(t("Only if"));
     plan.filters.forEach((f) => this.filter(el, f, all));
-    const more = el.createEl("button", { cls: "raf-export-more", text: plan.filters.length ? "And only if…" : "Add a condition", type: "button" });
+    const more = el.createEl("button", { cls: "raf-export-more", text: plan.filters.length ? t("And only if…") : t("Add a condition"), type: "button" });
     more.addEventListener("click", () => {
       plan.filters.push({ prop: all.includes("genres") ? "genres" : "title", op: "contains", value: "" });
       this.draw();
     });
-    new Setting(el).setName("Pick one by one").addToggle((t) =>
+    new Setting(el).setName(t("Pick one by one")).addToggle((t) =>
       t.setValue(this.picking).onChange((v) => {
         this.picking = v;
         this.left.clear();
@@ -193,8 +194,8 @@ export class ExportModal extends Modal {
     if (this.list) this.drawPicker(this.list);
 
     // How
-    heading("Format");
-    this.pills(el, (Object.keys(FORMATS) as Format[]).map((f) => [f, FORMATS[f].name]), (f) => f === plan.format, (f) => {
+    heading(t("Format"));
+    this.pills(el, (Object.keys(FORMATS) as Format[]).map((f) => [f, t(FORMATS[f].name)]), (f) => f === plan.format, (f) => {
       const before = formatInfo(plan.format).only;
       const { only } = formatInfo(f);
       plan.format = f;
@@ -204,31 +205,31 @@ export class ExportModal extends Modal {
     const info = formatInfo(plan.format);
     el.createDiv({ cls: "raf-export-about", text: info.about });
     if (plan.format === "csv") {
-      new Setting(el).setName("Between columns").setDesc("Excel opens semicolons well in Turkish, and commas in English.").addDropdown((d) =>
-        d.addOptions({ ",": "Comma", ";": "Semicolon", "\t": "Tab" }).setValue(plan.separator).onChange((v) => (plan.separator = v as Separator))
+      new Setting(el).setName(t("Between columns")).setDesc(t("Excel opens semicolons well in Turkish, and commas in English.")).addDropdown((d) =>
+        d.addOptions({ ",": t("Comma"), ";": t("Semicolon"), "\t": t("Tab") }).setValue(plan.separator).onChange((v) => (plan.separator = v as Separator))
       );
     }
     if (!info.fixed) {
-      new Setting(el).setName("Covers").setDesc(info.holdsCovers ? "Inside the file." : "In a zip together with the file.").addToggle((t) => t.setValue(plan.covers).onChange((v) => (plan.covers = v)));
+      new Setting(el).setName(t("Covers")).setDesc(info.holdsCovers ? t("Inside the file.") : t("In a zip together with the file.")).addToggle((t) => t.setValue(plan.covers).onChange((v) => (plan.covers = v)));
 
       const columns = plan.columns ?? usualColumns(all);
-      const h = heading("Details", "In the order you tap them.");
+      const h = heading(t("Details"), t("In the order you tap them."));
       const link = (text: string, set: string[] | null) =>
         h.createEl("a", { text }).addEventListener("click", () => {
           plan.columns = set;
           this.draw();
         });
-      link("All", null);
-      link("None", ["title"]);
+      link(t("All"), null);
+      link(t("None||of them"), ["title"]);
       // Those of a saved export that nothing has right now stay visible, so they can be turned off.
       const options = [...columns, ...all.filter((c) => !columns.includes(c))];
-      this.pills(el, options.map((c) => [c, c === NOTE ? "Note name" : c === TEXT ? "Text of the note" : columnLabel(c)]), (c) => columns.includes(c), (c) => {
+      this.pills(el, options.map((c) => [c, c === NOTE ? t("Note name") : c === TEXT ? t("Text of the note") : columnLabel(c)]), (c) => columns.includes(c), (c) => {
         const now = toggled(columns, c);
         if (now.length) plan.columns = now;
       });
     }
     new Setting(el)
-      .setName("Sort by")
+      .setName(t("Sort by"))
       .addDropdown((d) => {
         for (const c of new Set([...all.filter((c) => c !== TEXT), plan.sort])) d.addOption(c, columnLabel(c));
         d.setValue(plan.sort).onChange((v) => {
@@ -237,27 +238,27 @@ export class ExportModal extends Modal {
         });
       })
       .addExtraButton((b) => {
-        const show = () => b.setIcon(plan.down ? "arrow-down-wide-narrow" : "arrow-up-narrow-wide").setTooltip(plan.down ? "High to low" : "Low to high");
+        const show = () => b.setIcon(plan.down ? "arrow-down-wide-narrow" : "arrow-up-narrow-wide").setTooltip(plan.down ? t("High to low") : t("Low to high"));
         show().onClick(() => {
           plan.down = !plan.down;
           show();
           this.count();
         });
       });
-    new Setting(el).setName("File name").addText((t) => t.setPlaceholder(titleFor(plan, this.library, this.saved)).setValue(this.name).onChange((v) => (this.name = v)));
+    new Setting(el).setName(t("File name")).addText((t) => t.setPlaceholder(titleFor(plan, this.library, this.saved)).setValue(this.name).onChange((v) => (this.name = v)));
     let save = this.saved ?? "";
     new Setting(el)
-      .setName("Save these choices")
-      .setDesc("To run them again later, also with the command “Run a saved export”.")
-      .addText((t) => t.setPlaceholder("Such as Unread books").setValue(save).onChange((v) => (save = v.trim())))
+      .setName(t("Save these choices"))
+      .setDesc(t("To run them again later, also with the command “Run a saved export”."))
+      .addText((x) => x.setPlaceholder(t("Such as Unread books")).setValue(save).onChange((v) => (save = v.trim())))
       .addButton((b) =>
-        b.setButtonText("Save").onClick(async () => {
-          if (!save) return void new Notice("Give it a name first.");
+        b.setButtonText(t("Save")).onClick(async () => {
+          if (!save) return void new Notice(t("Give it a name first."));
           const item: SavedPlan = { name: save, plan: copy(plan) };
           const at = exports.findIndex((x) => x.name === save);
           await this.plugin.save({ exports: at < 0 ? [...exports, item] : exports.map((x, i) => (i === at ? item : x)) });
           this.saved = save;
-          new Notice(`Saved “${save}”`);
+          new Notice(t`Saved “${save}”`);
           this.draw();
         })
       );
@@ -283,15 +284,15 @@ export class ExportModal extends Modal {
       });
     };
     select([...new Set([...all, f.prop])].map((c) => [c, columnLabel(c)]), f.prop, (v) => (f.prop = v));
-    select(Object.entries(OPS), f.op, (v) => (f.op = v as Op));
+    select(Object.entries(OPS).map(([op, name]) => [op, t(name)]), f.op, (v) => (f.op = v as Op));
     if (f.op !== "filled" && f.op !== "empty") {
-      const input = row.createEl("input", { type: "text", value: f.value, attr: { "aria-label": "Value" } });
+      const input = row.createEl("input", { type: "text", value: f.value, attr: { "aria-label": t("Value") } });
       input.addEventListener("input", () => {
         f.value = input.value;
         this.count();
       });
     }
-    const x = row.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": "Remove this condition" } });
+    const x = row.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": t("Remove this condition") } });
     setIcon(x, "x");
     x.addEventListener("click", () => {
       this.plan.filters = this.plan.filters.filter((o) => o !== f);
@@ -308,7 +309,7 @@ export class ExportModal extends Modal {
 
   private drawPicker(box: HTMLElement): void {
     const top = box.createDiv("raf-export-pick-top");
-    const input = top.createEl("input", { type: "search", placeholder: "Find…", value: this.search });
+    const input = top.createEl("input", { type: "search", placeholder: t("Find…"), value: this.search });
     input.addEventListener("input", () => {
       this.search = input.value;
       this.drawList();
@@ -321,8 +322,8 @@ export class ExportModal extends Modal {
         }
         this.count();
       });
-    set("All", true);
-    set("None", false);
+    set(t("All"), true);
+    set(t("None||of them"), false);
     box.createDiv("raf-export-rows");
   }
 
@@ -351,14 +352,14 @@ export class ExportModal extends Modal {
       row.createSpan({ text: String(e.props.title ?? e.name) });
       row.createSpan({ cls: "raf-export-about", text: [e.props[KIND[e.kind].creator]].flat().filter(Boolean).join(", ") });
     }
-    if (found.length > 300) rows.createDiv({ cls: "raf-export-about", text: `And ${found.length - 300} more. Search to see them.` });
-    if (!found.length) rows.createDiv({ cls: "raf-export-about", text: "Nothing fits." });
+    if (found.length > 300) rows.createDiv({ cls: "raf-export-about", text: t`And ${found.length - 300} more. Search to see them.` });
+    if (!found.length) rows.createDiv({ cls: "raf-export-about", text: t("Nothing fits.") });
     rows.scrollTop = top;
   }
 
   private async export(): Promise<void> {
     this.go.disabled = true;
-    this.go.setText("Exporting…");
+    this.go.setText(t("Exporting…"));
     try {
       if (this.plan.filters.some((f) => f.prop === TEXT)) await this.readTexts();
       const done = await run(this.library, this.plan, this.chosen, this.name.trim() ? safeName(this.name) : titleFor(this.plan, this.library, this.saved));
@@ -366,9 +367,9 @@ export class ExportModal extends Modal {
       new DoneModal(this.plugin, done).open();
     } catch (e) {
       console.error("Raf: the export failed", e);
-      new Notice(`Couldn't export it: ${(e as Error).message}`);
+      new Notice(t`Couldn't export it: ${(e as Error).message}`);
       this.go.disabled = false;
-      this.go.setText("Export");
+      this.go.setText(t("Export"));
     }
   }
 }
@@ -389,20 +390,20 @@ class DoneModal extends Modal {
   onOpen(): void {
     const { file, count, missing } = this.done;
     const app = this.app as unknown as AppExtras;
-    this.setTitle(`Exported ${things(count)}`);
+    this.setTitle(t`Exported ${things(count)}`);
     this.contentEl.createEl("p", { cls: "raf-export-path", text: file.path });
-    if (missing) this.contentEl.createEl("p", { cls: "raf-export-about", text: `${missing} cover${missing > 1 ? "s are" : " is"} not in it, because only a link to the web is saved.` });
+    if (missing) this.contentEl.createEl("p", { cls: "raf-export-about", text: t`${missing} cover${missing > 1 ? "s are" : " is"} not in it, because only a link to the web is saved.` });
     const foot = new Setting(this.contentEl);
     foot.settingEl.addClass("raf-export-done");
-    if (Platform.isDesktopApp && app.showInFolder) foot.addButton((b) => b.setButtonText("Show in folder").onClick(() => app.showInFolder?.(file.path)));
+    if (Platform.isDesktopApp && app.showInFolder) foot.addButton((b) => b.setButtonText(t("Show in folder")).onClick(() => app.showInFolder?.(file.path)));
     if (Platform.isMobile && navigator.canShare) {
       void this.app.vault.readBinary(file).then((data) => {
         const share = { files: [new File([data], file.name)] };
-        if (navigator.canShare(share)) foot.addButton((b) => b.setButtonText("Share").onClick(() => void navigator.share(share).catch(() => undefined)));
+        if (navigator.canShare(share)) foot.addButton((b) => b.setButtonText(t("Share")).onClick(() => void navigator.share(share).catch(() => undefined)));
       });
     }
-    if (file.extension === "md") foot.addButton((b) => b.setButtonText("Open").setCta().onClick(() => this.leave(() => void this.app.workspace.getLeaf("tab").openFile(file))));
-    else if (app.openWithDefaultApp) foot.addButton((b) => b.setButtonText("Open").setCta().onClick(() => app.openWithDefaultApp?.(file.path)));
+    if (file.extension === "md") foot.addButton((b) => b.setButtonText(t("Open")).setCta().onClick(() => this.leave(() => void this.app.workspace.getLeaf("tab").openFile(file))));
+    else if (app.openWithDefaultApp) foot.addButton((b) => b.setButtonText(t("Open")).setCta().onClick(() => app.openWithDefaultApp?.(file.path)));
   }
 
   private leave(then: () => void): void {
@@ -419,7 +420,7 @@ class DoneModal extends Modal {
 export class SavedExportModal extends FuzzySuggestModal<SavedPlan> {
   constructor(private plugin: RafPlugin) {
     super(plugin.app);
-    this.setPlaceholder("Which export?");
+    this.setPlaceholder(t("Which export?"));
   }
   getItems(): SavedPlan[] {
     return this.plugin.settings.exports;
@@ -432,11 +433,11 @@ export class SavedExportModal extends FuzzySuggestModal<SavedPlan> {
       const entries = this.plugin.library.entries();
       if (plan.filters.some((f) => f.prop === TEXT)) for (const e of entries) Object.assign(e, await this.plugin.library.textOf(e.path));
       const chosen = choose(entries, plan);
-      if (!chosen.length) return void new Notice(`Nothing in your library fits “${name}” now.`);
+      if (!chosen.length) return void new Notice(t`Nothing in your library fits “${name}” now.`);
       new DoneModal(this.plugin, await run(this.plugin.library, plan, chosen, titleFor(plan, this.plugin.library, name))).open();
     })().catch((e) => {
       console.error("Raf: the export failed", e);
-      new Notice(`Couldn't export it: ${(e as Error).message}`);
+      new Notice(t`Couldn't export it: ${(e as Error).message}`);
     });
   }
 }

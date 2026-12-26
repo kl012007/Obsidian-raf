@@ -1,6 +1,7 @@
 import { setIcon } from "obsidian";
 import { disc, draw, Item } from "./item";
 import { isPrint, KIND } from "./kinds";
+import { small, t } from "./words";
 
 /** The small window with details that the first press shows. */
 export class Peek {
@@ -14,15 +15,15 @@ export class Peek {
     box.createDiv({ cls: "raf-peek-title", text: i.title });
     if (i.by) box.createDiv({ cls: "raf-peek-by", text: i.by });
     if (i.facts) box.createDiv({ cls: "raf-peek-facts", text: i.facts });
-    if (i.copies && i.copies > 1) box.createSpan({ cls: "raf-tag is-double", text: `Duplicate: ${i.copies} copies` });
-    if (i.stock !== undefined) box.createDiv({ cls: "raf-peek-status", text: [i.tag, `${i.stock} in stock`].filter(Boolean).join(" · ") });
+    if (i.copies && i.copies > 1) box.createSpan({ cls: "raf-tag is-double", text: t`Duplicate: ${i.copies} copies` });
+    if (i.stock !== undefined) box.createDiv({ cls: "raf-peek-status", text: [i.tag, t`${i.stock} in stock`].filter(Boolean).join(" · ") });
     if (i.rating) {
-      const stars = box.createDiv({ cls: "raf-stars", attr: { "aria-label": `${i.rating} of 5` } });
+      const stars = box.createDiv({ cls: "raf-stars", attr: { "aria-label": t`${i.rating} of 5` } });
       for (let n = 1; n <= 5; n++) setIcon(stars.createSpan(`raf-star${n <= i.rating ? " is-on" : ""}`), "star");
     }
-    const status = i.read > 0 && i.read < 1 ? `${i.status} · ${Math.round(i.read * 100)}%` : i.status;
+    const status = i.read > 0 && i.read < 1 ? `${t(i.status)} · ${Math.round(i.read * 100)}%` : t(i.status);
     if (status) box.createDiv({ cls: "raf-peek-status", text: status });
-    const button = box.createEl("button", { cls: "mod-cta", text: `Open ${KIND[i.kind].one.toLowerCase()}` });
+    const button = box.createEl("button", { cls: "mod-cta", text: t`Open ${small(t(KIND[i.kind].one))}` });
     button.addEventListener("click", open);
 
     el.addClass("is-picked");

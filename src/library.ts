@@ -1,6 +1,6 @@
 import { App, getFrontMatterInfo, normalizePath, TAbstractFile, TFile, TFolder } from "obsidian";
 import { BookData, codeOf, compact, fold, toEan13, toIsbn13 } from "./book";
-import type { Entry } from "./export";
+import { columnLabel, type Entry } from "./export";
 import { request } from "./http";
 import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBook } from "./import";
 import { copiesOf, isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
@@ -11,8 +11,9 @@ import { Order, ORDER, orderProps, readOrder, soldIn, untracked } from "./order"
 import { keyFor, parseKey, Purchase, readPurchase, removeCopy, slotsOf, writePurchases } from "./purchase";
 import type { RafSettings } from "./settings-data";
 import { BookRecord, Index, Props, safeName, same, stampOf } from "./sync-core";
-import { applyTemplate, itemProps, joinNote, render, splitNote, STARTER_TEMPLATES, today } from "./template";
+import { applyTemplate, itemProps, joinNote, render, splitNote, starter, STARTER_TEMPLATES, today } from "./template";
 import { reachOf, parseRanges, toRanges } from "./track";
+import { inLanguage, t } from "./words";
 
 export type AddState = "added" | "exists" | "missing" | "failed";
 /** What happened to one thing from a file. */
@@ -314,7 +315,7 @@ export class Library {
       if (now.includes("/")) await this.ensureFolder(now.slice(0, now.lastIndexOf("/")));
       await vault.rename(root, now);
     } else {
-      const starters = new Set([...Object.values(STARTER_TEMPLATES), baseFile(old), baseFile(now)]);
+      const starters = new Set([...inEach(() => [...Object.keys(STARTER_TEMPLATES).map(starter), baseFile(old), baseFile(now)]).flat()]);
       const isStarter = async (f: TFile) => ["md", "base"].includes(f.extension) && starters.has(await vault.read(f));
       const shelf = async (f: TFile) => (await vault.read(f)).split(`inFolder(${JSON.stringify(old)})`).join(`inFolder(${JSON.stringify(now)})`);
       const sameShelf = async (a: TFile, b: TFile) => a.extension === "base" && b.extension === "base" && (await shelf(a)) === (await shelf(b));
@@ -670,7 +671,7 @@ export class Library {
           if (paid) fm[keyFor(paid.field, n - copiesOf(item.props) + paid.copy)] = v;
         }
       });
-      return { state: "changed", file, title: `${title} (${n} copies)` };
+      return { state: "changed", file, title: t`${title} (${n} copies)` };
     }
     const before = await this.app.vault.read(file);
     const picture = item.picture && (how === "update" || !splitNote(before).props.cover) ? await this.saveImage(item.picture.slice().buffer as ArrayBuffer, title) : undefined;
@@ -742,9 +743,9 @@ export class Library {
     const kind = toKind(before.type) ?? "book";
     const code = codeIn(before, kind);
     const again = code ? null : await byUrl(before.url, kind, this.lookup());
-    if (!code && !again) throw new Error("This one has no ISBN or barcode to look up, and its link isn't from a source");
+    if (!code && !again) throw new Error(t("This one has no ISBN or barcode to look up, and its link isn't from a source"));
     const book = again ?? (await lookupCode(code as string, this.lookup())).book;
-    if (!book.title) throw new Error("No source knows this one");
+    if (!book.title) throw new Error(t("No source knows this one"));
     const cover = before.cover ? undefined : await this.saveCover(book);
     let added = 0;
     await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
@@ -820,7 +821,7 @@ export class Library {
   // Templates
 
   private get starters(): [string, string][] {
-    return Object.entries(STARTER_TEMPLATES).filter(([name]) => name !== ITEM || this.inventory);
+    return Object.keys(STARTER_TEMPLATES).filter((name) => name !== ITEM || this.inventory).map((name) => [name, starter(name)]);
   }
 
   templateNames(): string[] {
@@ -835,7 +836,7 @@ export class Library {
 
   private async readTemplate(name: string): Promise<string> {
     const file = this.templateFile(name);
-    return file ? this.app.vault.read(file) : (STARTER_TEMPLATES[name] ?? STARTER_TEMPLATES.Book);
+    return file ? this.app.vault.read(file) : starter(name);
   }
 
   async useTemplate(file: TFile, name: string): Promise<void> {
@@ -1096,6 +1097,17 @@ export function imageType(data: ArrayBuffer): "jpg" | "png" | "webp" | "gif" | n
   return text.startsWith("GIF8") ? "gif" : null;
 }
 
+/** What Raf may have made, in every language it speaks. */
+const inEach = <T>(make: () => T): T[] => (["en", "tr"] as const).map((l) => inLanguage(l, make));
+
+/** The names in a base in the user's language. In English, Obsidian's own names for the properties do. */
+function said(base: string): string {
+  const out = base.replace(/^( +(?:displayName|name): )(.+)$/gm, (_, key: string, name: string) => key + t(name));
+  if (t("Title") === "Title") return out;
+  const ids = [...new Set([...base.matchAll(/^ {6}- note\.(\w+)$/gm)].map((m) => m[1]))].filter((id) => !base.includes(`  note.${id}:\n`));
+  return out.replace(/^views:$/m, `${ids.map((id) => `  note.${id}:\n    displayName: ${columnLabel(id)}\n`).join("")}views:`);
+}
+
 const shelf = (kind: Kind) => `  - type: raf-shelf
     name: ${KIND[kind].many}
     filters:
@@ -1153,7 +1165,7 @@ ${names}views:
         direction: DESC
 `;
 
-const baseFile = (folder: string): string => `${top(folder, `  ${READ}\n`, "  formula.read:\n    displayName: Read\n")}${KINDS.map(shelf).join("")}  - type: table
+const baseFile = (folder: string): string => said(`${top(folder, `  ${READ}\n`, "  formula.read:\n    displayName: Read\n")}${KINDS.map(shelf).join("")}  - type: table
     name: Everything
     order:
       - file.name
@@ -1169,7 +1181,7 @@ const baseFile = (folder: string): string => `${top(folder, `  ${READ}\n`, "  fo
     sort:
       - property: note.title
         direction: ASC
-`;
+`);
 
 const GOODS = `  note.stock:
     displayName: In stock
@@ -1196,17 +1208,18 @@ const STOCK = stockTable("Stock") + stockTable("Out of stock", "    filters:\n  
 
 /** The same shelf without anything about reading, and with tables for the stock. */
 export const stockBase = (folder: string): string =>
-  top(folder, "", GOODS) + KINDS.map((k) => shelf(k).replace(/ {4}groupBy:\n.*\n.*\n/, "")).join("") + STOCK;
+  said(top(folder, "", GOODS) + KINDS.map((k) => shelf(k).replace(/ {4}groupBy:\n.*\n.*\n/, "")).join("") + STOCK);
 
 /** After a library got another use. What the user changed in it stays. */
 export function fitBase(text: string, folder: string, inventory: boolean): string {
-  const [normal, stock] = [baseFile(folder), stockBase(folder)];
-  if (text.trim() === (inventory ? normal : stock).trim()) return inventory ? stock : normal;
-  if (!inventory) return text.replace(STOCK, "");
-  return text === stock || /^ {4}name: Stock$/m.test(text) || !/^views:/m.test(text) ? text : `${text.trimEnd()}\n${STOCK}`;
+  const now = inventory ? stockBase(folder) : baseFile(folder);
+  const tables = inEach(() => said(STOCK));
+  if (inEach(() => (inventory ? baseFile(folder) : stockBase(folder))).some((made) => made.trim() === text.trim())) return now;
+  if (!inventory) return tables.reduce((all, stock) => all.replace(stock, ""), text);
+  return text === now || tables.some((stock) => text.includes(stock.split("\n")[1])) || !/^views:/m.test(text) ? text : `${text.trimEnd()}\n${said(STOCK)}`;
 }
 
-export const ordersBase = (folder: string): string => `filters:
+export const ordersBase = (folder: string): string => said(`filters:
   and:
     - file.inFolder(${JSON.stringify(folder)})
     - note.type == "order"
@@ -1241,4 +1254,4 @@ ${filter}    order:
     sort:
       - property: note.date
         direction: DESC
-`).join("")}`;
+`).join("")}`);

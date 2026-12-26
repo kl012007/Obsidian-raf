@@ -7,6 +7,7 @@ import { writeXlsx } from "./files/xlsx";
 import { KIND, Kind, KINDS } from "./kinds";
 import { keyFor, parseKey } from "./purchase";
 import type { Props } from "./sync-core";
+import { t } from "./words";
 
 export const OPS = { contains: "contains", is: "is", not: "is not", least: "is at least", most: "is at most", filled: "is filled in", empty: "is empty" } as const;
 export type Op = keyof typeof OPS;
@@ -174,11 +175,12 @@ export function columnsOf(entries: Entry[]): string[] {
 /** Without a choice, everything except the text of the notes and what only Raf needs. */
 export const usualColumns = (all: string[]): string[] => all.filter((c) => ![TEXT, NOTE, "big", "bookId", "received", "soldAs"].includes(c));
 
-const LABELS: Record<string, string> = { [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", difference: "Tags of copy 1", episodesPerSeason: "Episodes per season", progressIn: "Progress in", stock: "In stock", received: "Ever received", vat: "VAT", soldAs: "Sold as" };
+const LABELS: Record<string, string> = { series: "Series||of books", volume: "Volume||number", buyPrice: "Buy price||column", type: "Type||column", [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", difference: "Tags of copy 1", episodesPerSeason: "Episodes per season", progressIn: "Progress in", stock: "In stock", received: "Ever received", vat: "VAT", soldAs: "Sold as" };
 export function columnLabel(id: string): string {
-  if (LABELS[id]) return LABELS[id];
-  const words = id.replace(/(\p{Ll})(\p{Lu})/gu, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
-  return words[0].toUpperCase() + words.slice(1);
+  if (LABELS[id]) return t(LABELS[id]);
+  const [, name, copy = ""] = id.match(/^(.*?)( \d+)?$/) ?? ["", id];
+  const words = name.replace(/(\p{Ll})(\p{Lu})/gu, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
+  return words ? t(words[0].toUpperCase() + words.slice(1)) + copy : id;
 }
 /** The same for databases and scripts, which would rather have the property's own name. */
 const plainName = (id: string): string => id.replace(/^@/, "");
@@ -206,7 +208,7 @@ export function cellOf(e: Entry, column: string): Cell {
 
 /** A table for each type, or one for everything. A type leaves out what only the others have. */
 export function toTables(entries: Entry[], columns: string[], apart: boolean, name: (id: string) => string): Table[] {
-  const groups = apart ? KINDS.map((k) => ({ name: KIND[k].many, list: entries.filter((e) => e.kind === k) })).filter((g) => g.list.length) : [{ name: "Library", list: entries }];
+  const groups = apart ? KINDS.map((k) => ({ name: t(KIND[k].many), list: entries.filter((e) => e.kind === k) })).filter((g) => g.list.length) : [{ name: t("Library"), list: entries }];
   const used = (list: Entry[], c: string) => list.some((e) => cellOf(e, c) !== null);
   return groups.map((g) => {
     const own = columns.filter((c) => (apart && c === "type" ? false : used(g.list, c) || !used(entries, c)));
@@ -260,7 +262,7 @@ function write(plan: Plan, entries: Entry[], columns: string[], title: string): 
   switch (plan.format) {
     case "xlsx": {
       const tables = toTables(entries, columns, true, columnLabel);
-      return writeXlsx(tables.length ? tables : [{ name: "Library", columns: columns.map(columnLabel), rows: [] }]);
+      return writeXlsx(tables.length ? tables : [{ name: t("Library"), columns: columns.map(columnLabel), rows: [] }]);
     }
     case "csv": return utf8(BOM + writeCsv(toTables(entries, columns, false, columnLabel)[0], plan.separator));
     case "goodreads": return utf8(writeCsv(goodreads(entries)));
@@ -330,7 +332,7 @@ function base64(data: Uint8Array): string {
 
 /** What stands under the heading "Review". */
 export function reviewIn(text: string): string {
-  const found = text.match(/^(#{1,6})[ \t]+(?:review|inceleme|yorum)[ \t]*\r?$/im);
+  const found = text.match(/^(#{1,6})[ \t]+(?:review|[iİ]nceleme|yorum)[ \t]*\r?$/im);
   if (found?.index === undefined) return "";
   const rest = text.slice(found.index + found[0].length);
   const end = rest.search(new RegExp(`^#{1,${found[1].length}}[ \\t]`, "m"));

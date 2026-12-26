@@ -4,6 +4,7 @@ import { byLife, isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
 import type { Library } from "./library";
 import type RafPlugin from "./main";
 import { Peek, playOpening } from "./opening";
+import { capital, locale, t } from "./words";
 
 export const SHELF = "raf-shelf";
 
@@ -22,6 +23,10 @@ export class ShelfView extends BasesView {
     this.registerEvent(plugin.sync.on("change", () => this.data && this.root.isConnected && this.names !== this.drawnNames && this.onDataUpdated()));
     this.root = parent.createDiv("raf-shelf");
     // A cover can arrive from the other device after its note did.
+    this.registerEvent(plugin.sync.on("language", () => {
+      this.drawn = "";
+      if (this.data) this.onDataUpdated();
+    }));
     this.registerEvent(this.app.vault.on("create", () => {
       window.clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.data && this.root.isConnected && this.onDataUpdated(), 400);
@@ -74,6 +79,7 @@ export class ShelfView extends BasesView {
     this.peek?.close();
     this.root.empty();
     this.root.setCssProps({ "--raf-chosen": `${size}px` });
+    this.root.lang = locale(); // or i becomes I in capitals
     this.root.toggleClass("is-spines", spines);
     this.root.toggleClass("has-captions", captions && !spines);
     const all = groups.flatMap((g) => g.items);
@@ -85,7 +91,7 @@ export class ShelfView extends BasesView {
       if (name) {
         const kind = toKind(name);
         const h = section.createDiv("raf-section-head");
-        h.createSpan({ text: kind ? KIND[kind].many : name === "null" ? "No status" : name });
+        h.createSpan({ text: kind ? t(KIND[kind].many) : name === "null" ? t("No status") : t(name) });
         h.createSpan({ cls: "raf-count", text: String(items.length) });
       }
       const row = section.createDiv("raf-row");
@@ -104,23 +110,23 @@ export class ShelfView extends BasesView {
     const head = this.root.createDiv("raf-head");
     const totals = KINDS.map((k) => {
       const n = all.filter((i) => i.kind === k).length;
-      return n && `${n} ${(n === 1 ? KIND[k].one : k === "music" ? "albums" : KIND[k].many).toLowerCase()}`;
+      return n && `${n} ${t((n === 1 ? KIND[k].one : k === "music" ? "Albums" : KIND[k].many).toLowerCase())}`;
     });
     const total = head.createDiv("raf-total");
     if (this.plugin.libraries.length > 1) {
-      const name = total.createEl("button", { cls: "clickable-icon raf-switch", attr: { "aria-label": "Open another library" } });
+      const name = total.createEl("button", { cls: "clickable-icon raf-switch", attr: { "aria-label": t("Open another library") } });
       name.createSpan({ text: this.library.name });
       setIcon(name.createSpan(), "chevrons-up-down");
       name.addEventListener("click", (e) => {
         const menu = new Menu();
         for (const l of this.plugin.libraries) menu.addItem((m) => m.setTitle(l.name).setChecked(l === this.library).onClick(() => void this.plugin.openLibrary(l)));
         menu.addSeparator();
-        menu.addItem((m) => m.setTitle("New library").setIcon("plus").onClick(() => this.plugin.newLibrary()));
+        menu.addItem((m) => m.setTitle(t("New library")).setIcon("plus").onClick(() => this.plugin.newLibrary()));
         menu.showAtMouseEvent(e);
       });
     }
     const { inventory } = this.library;
-    if (inventory && all.length) totals.push(`${all.reduce((n, i) => n + Math.max(0, i.stock ?? 0), 0)} in stock`);
+    if (inventory && all.length) totals.push(t`${all.reduce((n, i) => n + Math.max(0, i.stock ?? 0), 0)} in stock`);
     total.createSpan({ text: totals.filter(Boolean).join(" · ") });
     const button = (icon: string, label: string, run: (e: MouseEvent) => void, cls = "") => {
       const b = head.createEl("button", { cls: `clickable-icon ${cls}`, attr: { "aria-label": label } });
@@ -130,27 +136,27 @@ export class ShelfView extends BasesView {
         run(e);
       });
     };
-    button(spines ? "image" : "library", spines ? "Show covers" : "Show spines", () => {
+    button(spines ? "image" : "library", spines ? t("Show covers") : t("Show spines"), () => {
       this.config.set("look", spines ? "covers" : "spines");
       this.onDataUpdated();
     });
-    button("arrow-down-up", "Import or export", (e) => {
+    button("arrow-down-up", t("Import or export"), (e) => {
       const menu = new Menu();
-      menu.addItem((m) => m.setTitle("Import a list").setIcon("download").onClick(() => this.plugin.openImport()));
-      menu.addItem((m) => m.setTitle("Export").setIcon("upload").onClick(() => this.plugin.openExport(all.map((i) => i.file))));
-      if (inventory && Platform.isPhone) menu.addItem((m) => m.setTitle("Scan hub").setIcon("radio-tower").onClick(() => void this.plugin.openHub()));
+      menu.addItem((m) => m.setTitle(t("Import a list")).setIcon("download").onClick(() => this.plugin.openImport()));
+      menu.addItem((m) => m.setTitle(t("Export")).setIcon("upload").onClick(() => this.plugin.openExport(all.map((i) => i.file))));
+      if (inventory && Platform.isPhone) menu.addItem((m) => m.setTitle(t("Scan hub")).setIcon("radio-tower").onClick(() => void this.plugin.openHub()));
       menu.showAtMouseEvent(e);
     });
     if (inventory) {
-      button("receipt", "Orders", () => void this.plugin.openOrders());
-      button("shopping-cart", "New order", () => this.plugin.openOrder());
+      button("receipt", t("Orders"), () => void this.plugin.openOrders());
+      button("shopping-cart", t("New order"), () => this.plugin.openOrder());
     }
     // A phone has room for seven, and the hub is mostly for a bigger screen.
     const tight = inventory && Platform.isPhone;
-    if (!tight) button("radio-tower", "Scan hub", () => void this.plugin.openHub());
-    button("search", "Search your library", () => this.plugin.openFind());
-    button("plus", "Add by name", () => this.plugin.openSearch());
-    button("scan-barcode", "Scan a barcode", () => this.plugin.openScanner(), "raf-main");
+    if (!tight) button("radio-tower", t("Scan hub"), () => void this.plugin.openHub());
+    button("search", t("Search your library"), () => this.plugin.openFind());
+    button("plus", t("Add by name"), () => this.plugin.openSearch());
+    button("scan-barcode", t("Scan a barcode"), () => this.plugin.openScanner(), "raf-main");
   }
 
   private empty(): void {
@@ -162,9 +168,9 @@ export class ShelfView extends BasesView {
     const [stray] = this.plugin.strays();
     if (stray && !this.library.entries().length) {
       const { folder, count } = stray;
-      box.createDiv({ cls: "raf-welcome-title", text: `${count} item${count === 1 ? " is" : "s are"} in another folder` });
-      box.createEl("p", { text: `They are safe in “${folder}”, but this library looks in “${this.library.folder}”.` });
-      const back = box.createEl("button", { cls: "mod-cta", text: "Show them again" });
+      box.createDiv({ cls: "raf-welcome-title", text: t`${count} item${count === 1 ? " is" : "s are"} in another folder` });
+      box.createEl("p", { text: t`They are safe in “${folder}”, but this library looks in “${this.library.folder}”.` });
+      const back = box.createEl("button", { cls: "mod-cta", text: t("Show them again") });
       back.addEventListener("click", () => {
         back.disabled = true;
         void this.plugin.useFolder(this.library, folder);
@@ -172,16 +178,16 @@ export class ShelfView extends BasesView {
       return;
     }
     const { inventory } = this.library;
-    box.createDiv({ cls: "raf-welcome-title", text: inventory ? "Nothing in stock yet" : "Nothing on this shelf yet" });
-    box.createEl("p", { text: inventory ? "Scan the barcode of everything you want to sell. Each scan counts one more. Anything without a barcode is found by name." : "Scan the barcode on the back of a book, film or album. Anything without one, such as an old book or a series, is found by name." });
-    const scan = box.createEl("button", { cls: "mod-cta", text: "Scan a barcode" });
+    box.createDiv({ cls: "raf-welcome-title", text: inventory ? t("Nothing in stock yet") : t("Nothing on this shelf yet") });
+    box.createEl("p", { text: inventory ? t("Scan the barcode of everything you want to sell. Each scan counts one more. Anything without a barcode is found by name.") : t("Scan the barcode on the back of a book, film or album. Anything without one, such as an old book or a series, is found by name.") });
+    const scan = box.createEl("button", { cls: "mod-cta", text: t("Scan a barcode") });
     scan.addEventListener("click", here(() => this.plugin.openScanner()));
-    const search = box.createEl("button", { text: "Find by name" });
+    const search = box.createEl("button", { text: t("Find by name") });
     search.addEventListener("click", here(() => this.plugin.openSearch()));
-    const list = box.createEl("button", { text: "Import a list" });
+    const list = box.createEl("button", { text: t("Import a list") });
     list.addEventListener("click", here(() => this.plugin.openImport()));
     if (inventory) return;
-    const sell = box.createEl("button", { text: "Use it to sell things" });
+    const sell = box.createEl("button", { text: t("Use it to sell things") });
     sell.addEventListener("click", () => this.plugin.changeLibrary(this.library));
   }
 
@@ -197,18 +203,18 @@ export class ShelfView extends BasesView {
       const menu = new Menu();
       const library = this.plugin.libraryOf(i.file);
       if (library.inventory) {
-        menu.addItem((m) => m.setTitle("Sell").setIcon("shopping-cart").setSection("raf").onClick(() => this.plugin.openOrder(i.file)));
-        menu.addItem((m) => m.setTitle("Add 1 to stock").setIcon("plus").setSection("raf-edit").onClick(() => void library.addCopy(i.file)));
+        menu.addItem((m) => m.setTitle(t("Sell")).setIcon("shopping-cart").setSection("raf").onClick(() => this.plugin.openOrder(i.file)));
+        menu.addItem((m) => m.setTitle(t("Add 1 to stock")).setIcon("plus").setSection("raf-edit").onClick(() => void library.addCopy(i.file)));
       }
       for (const s of library.inventory ? [] : KIND[i.kind].statuses) {
         menu.addItem((m) =>
-          m.setTitle(s[0].toUpperCase() + s.slice(1)).setSection("raf").setChecked(i.status === s).onClick(() => void this.plugin.libraryOf(i.file).setStatus(i.file, s))
+          m.setTitle(capital(t(s))).setSection("raf").setChecked(i.status === s).onClick(() => void this.plugin.libraryOf(i.file).setStatus(i.file, s))
         );
       }
-      if (!library.inventory) menu.addItem((m) => m.setTitle("Add another copy").setIcon("copy-plus").setSection("raf-edit").onClick(() => void library.addCopy(i.file)));
-      if (!library.inventory) menu.addItem((m) => m.setTitle("Tags, price and bill of each copy").setIcon("receipt").setSection("raf-edit").onClick(() => this.plugin.openPurchases(i.file)));
-      menu.addItem((m) => m.setTitle("Link files").setIcon("paperclip").setSection("raf-edit").onClick(() => this.plugin.openFiles(i.file)));
-      menu.addItem((m) => m.setTitle("Edit details and cover").setIcon("pencil").setSection("raf-edit").onClick(() => this.plugin.openForm(i.file)));
+      if (!library.inventory) menu.addItem((m) => m.setTitle(t("Add another copy")).setIcon("copy-plus").setSection("raf-edit").onClick(() => void library.addCopy(i.file)));
+      if (!library.inventory) menu.addItem((m) => m.setTitle(t("Tags, price and bill of each copy")).setIcon("receipt").setSection("raf-edit").onClick(() => this.plugin.openPurchases(i.file)));
+      menu.addItem((m) => m.setTitle(t("Link files")).setIcon("paperclip").setSection("raf-edit").onClick(() => this.plugin.openFiles(i.file)));
+      menu.addItem((m) => m.setTitle(t("Edit details and cover")).setIcon("pencil").setSection("raf-edit").onClick(() => this.plugin.openForm(i.file)));
       this.app.workspace.trigger("file-menu", menu, i.file, SHELF);
       menu.showAtMouseEvent(e);
     });

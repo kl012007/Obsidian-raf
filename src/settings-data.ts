@@ -1,10 +1,13 @@
 import { getLanguage } from "obsidian";
+import { type Language, LANGUAGES } from "./words";
 import { codeOfCurrency } from "./purchase";
 import { readPlans, SavedPlan } from "./export";
 import { LibraryConfig, readLibraries } from "./libraries";
 import { normalizeSources, Sources } from "./lookup";
 
 export interface RafSettings {
+  /** Empty means the one that Obsidian is in. */
+  language: Language;
   /** The first one is always there. */
   libraries: LibraryConfig[];
   sources: Sources;
@@ -32,6 +35,7 @@ export interface RafSettings {
 }
 
 const DEFAULTS: RafSettings = {
+  language: "",
   libraries: readLibraries({}),
   sources: normalizeSources(null),
   smartTurkish: true,
@@ -61,6 +65,7 @@ export function readSettings(saved: unknown): RafSettings {
   // Before 1.4 there was one library, with its folder and templates here.
   const { folder, templates, ...now } = (saved ?? {}) as Partial<RafSettings> & { folder?: unknown; templates?: unknown };
   const s = { ...DEFAULTS, ...now };
-  s.currency = codeOfCurrency(s.currency) ?? (getLanguage() === "tr" ? "TRY" : homeCurrency());
+  if (!Object.keys(LANGUAGES).includes(s.language)) s.language = "";
+  s.currency = codeOfCurrency(s.currency) ?? ((s.language || getLanguage()) === "tr" ? "TRY" : homeCurrency());
   return { ...s, libraries: readLibraries({ libraries: now.libraries, folder, templates }), keys: { ...s.keys }, sources: normalizeSources(s.sources), exports: readPlans(s.exports) };
 }

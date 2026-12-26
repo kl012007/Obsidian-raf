@@ -1,4 +1,4 @@
-import { getLanguage, ItemView, MarkdownRenderChild, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownRenderChild, Notice, setIcon, TFile, WorkspaceLeaf } from "obsidian";
 import type { Library } from "./library";
 import type RafPlugin from "./main";
 import { cents, inPeriod, METHOD, METHODS, numberOf, Order, Period, PERIODS, Report, reportOf, stateOf, sumsOf } from "./order";
@@ -6,13 +6,14 @@ import { orderHas, ordersFile } from "./order-file";
 import { day, money } from "./purchase";
 import { safeName } from "./sync-core";
 import { today } from "./template";
+import { locale, small, t } from "./words";
 
 export const ORDERS = "raf-orders";
 const MOST = 200;
 
-const when = (o: Order): string => `${day(o.date.slice(0, 10), getLanguage())}, ${o.date.slice(11)}`;
-const paidWith = (o: Order): string => METHODS.filter((m) => o.payments[m]).map((m) => `${METHOD[m]} ${money(o.payments[m] as number, o.currency, getLanguage())}`).join(" + ");
-const TAG = { paid: "", unpaid: "Not fully paid", cancelled: "Cancelled" } as const;
+const when = (o: Order): string => `${day(o.date.slice(0, 10), locale())}, ${o.date.slice(11)}`;
+const paidWith = (o: Order): string => METHODS.filter((m) => o.payments[m]).map((m) => `${t(METHOD[m])} ${money(o.payments[m] as number, o.currency, locale())}`).join(" + ");
+const tagOf = (state: "paid" | "unpaid" | "cancelled"): string => ({ paid: "", unpaid: t("Not fully paid"), cancelled: t("Cancelled") })[state];
 
 /** The block in the note of an order: what was sold, for how much and how it was paid. */
 export class OrderCard extends MarkdownRenderChild {
@@ -23,6 +24,7 @@ export class OrderCard extends MarkdownRenderChild {
 
   onload(): void {
     this.registerEvent(this.plugin.app.metadataCache.on("changed", (f) => f === this.file && this.draw()));
+    this.registerEvent(this.plugin.sync.on("language", () => this.draw()));
     this.draw();
   }
 
@@ -34,18 +36,18 @@ export class OrderCard extends MarkdownRenderChild {
     this.drawn = now;
     const el = this.containerEl;
     el.empty();
-    if (!order) return void el.createDiv({ cls: "raf-card-facts", text: "This order can't be read. Its property “data” was changed." });
-    const amount = (n: number) => money(n, order.currency, getLanguage());
+    if (!order) return void el.createDiv({ cls: "raf-card-facts", text: t("This order can't be read. Its property “data” was changed.") });
+    const amount = (n: number) => money(n, order.currency, locale());
     const s = sumsOf(order);
     const state = stateOf(order);
     const card = el.createDiv(`raf-card raf-receipt is-${state}`);
     const head = card.createDiv("raf-receipt-head");
     const name = head.createDiv();
-    name.createDiv({ cls: "raf-card-title", text: `Order ${numberOf(order)}` });
-    name.createDiv({ cls: "raf-card-facts", text: [when(order), order.customer, order.seller ? `sold on ${order.seller}` : ""].filter(Boolean).join(" · ") });
-    if (TAG[state]) head.createSpan({ cls: "raf-tag is-double", text: TAG[state] });
+    name.createDiv({ cls: "raf-card-title", text: t`Order ${numberOf(order)}` });
+    name.createDiv({ cls: "raf-card-facts", text: [when(order), order.customer, order.seller ? t`sold on ${order.seller}` : ""].filter(Boolean).join(" · ") });
+    if (tagOf(state)) head.createSpan({ cls: "raf-tag is-double", text: tagOf(state) });
     if (library.inventory) {
-      const edit = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Change this order" } });
+      const edit = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": t("Change this order") } });
       setIcon(edit, "pencil");
       edit.addEventListener("click", () => this.plugin.openOrder(this.file));
     }
@@ -68,13 +70,13 @@ export class OrderCard extends MarkdownRenderChild {
       r.createSpan({ text });
       r.createSpan({ text: amount(n) });
     };
-    if (s.vat && !order.included) row("Before VAT", s.net);
-    if (s.vat && !order.included) row("VAT", s.vat);
-    row("Total", s.total, "is-total");
-    if (s.vat && order.included) row("VAT in it", s.vat);
-    for (const m of METHODS) if (order.payments[m]) row(METHOD[m], order.payments[m] as number);
-    if (order.change) row("Given back", order.change);
-    if (s.due) row("Still to pay", s.due, "is-wrong");
+    if (s.vat && !order.included) row(t("Before VAT"), s.net);
+    if (s.vat && !order.included) row(t("VAT"), s.vat);
+    row(t("Total"), s.total, "is-total");
+    if (s.vat && order.included) row(t("VAT in it"), s.vat);
+    for (const m of METHODS) if (order.payments[m]) row(t(METHOD[m]), order.payments[m] as number);
+    if (order.change) row(t("Given back"), order.change);
+    if (s.due) row(t("Still to pay"), s.due, "is-wrong");
   }
 }
 
@@ -95,7 +97,7 @@ export class OrdersView extends ItemView {
     return ORDERS;
   }
   getDisplayText(): string {
-    return "Orders";
+    return t("Orders");
   }
   getIcon(): string {
     return "receipt";
@@ -142,18 +144,18 @@ export class OrdersView extends ItemView {
     this.drawnTop = now;
     this.stats.empty();
     this.list.empty();
-    if (!library) return void this.list.createEl("p", { cls: "raf-empty", text: "No library is an inventory. Make one in Raf's settings." });
+    if (!library) return void this.list.createEl("p", { cls: "raf-empty", text: t("No library is an inventory. Make one in Raf's settings.") });
     const orders = this.chosen(library);
     this.drawStats(orders.map((o) => o.order), library);
     let last = "";
     for (const { file, order } of orders.slice(0, MOST)) {
       const date = order.date.slice(0, 10);
-      if (date !== last) this.list.createDiv({ cls: "raf-orders-day", text: date === today() ? "Today" : day(date, getLanguage()) });
+      if (date !== last) this.list.createDiv({ cls: "raf-orders-day", text: date === today() ? t("Today") : day(date, locale()) });
       last = date;
       this.row(file, order);
     }
-    if (orders.length > MOST) this.list.createEl("p", { cls: "raf-empty", text: `And ${orders.length - MOST} older ones.` });
-    if (!orders.length) this.list.createEl("p", { cls: "raf-empty", text: library.orders().length ? "No orders like that." : "No orders yet. Take the first one here, or on a phone that has this library." });
+    if (orders.length > MOST) this.list.createEl("p", { cls: "raf-empty", text: t`And ${orders.length - MOST} older ones.` });
+    if (!orders.length) this.list.createEl("p", { cls: "raf-empty", text: library.orders().length ? t("No orders like that.") : t("No orders yet. Take the first one here, or on a phone that has this library.") });
   }
 
   private drawTop(library: Library | undefined, others: boolean): void {
@@ -163,14 +165,14 @@ export class OrdersView extends ItemView {
     const head = top.createDiv("raf-hub-head");
     const pills = head.createDiv("raf-pills");
     if (plugin.inventories.length > 1) {
-      const pick = head.createEl("select", { cls: "dropdown", attr: { "aria-label": "Inventory" } });
+      const pick = head.createEl("select", { cls: "dropdown", attr: { "aria-label": t("Inventory") } });
       for (const l of plugin.inventories) pick.createEl("option", { value: l.id, text: l.name });
       pick.value = library.id;
       pick.addEventListener("change", () => plugin.choose(pick.value));
       head.prepend(pick);
     }
     for (const [id, text] of Object.entries(PERIODS)) {
-      const b = pills.createEl("button", { cls: "raf-pill", text, attr: { "aria-pressed": String(id === this.period) } });
+      const b = pills.createEl("button", { cls: "raf-pill", text: t(text), attr: { "aria-pressed": String(id === this.period) } });
       b.addEventListener("click", () => {
         this.period = id as Period;
         this.draw();
@@ -178,10 +180,10 @@ export class OrdersView extends ItemView {
     }
     const buttons = head.createDiv("raf-hub-buttons");
     const button = (text: string, run: () => void, cls = "") => buttons.createEl("button", { text, cls }).addEventListener("click", run);
-    button("New order", () => plugin.openOrder(undefined, this.library), "mod-cta");
-    if (others) button("Take orders on other devices", () => plugin.sync.askForOrders(this.library ?? library));
-    button("Export", () => void this.export());
-    const find = top.createEl("input", { type: "search", placeholder: "Title, customer, device or number…", value: this.query, attr: { "aria-label": "Find an order" } });
+    button(t("New order"), () => plugin.openOrder(undefined, this.library), "mod-cta");
+    if (others) button(t("Take orders on other devices"), () => plugin.sync.askForOrders(this.library ?? library));
+    button(t("Export"), () => void this.export());
+    const find = top.createEl("input", { type: "search", placeholder: t("Title, customer, device or number…"), value: this.query, attr: { "aria-label": t("Find an order") } });
     find.addClass("raf-orders-find");
     find.addEventListener("input", () => {
       this.query = find.value;
@@ -191,7 +193,7 @@ export class OrdersView extends ItemView {
 
   private drawStats(orders: Order[], library: Library): void {
     const reports = reportOf(orders);
-    const language = getLanguage();
+    const language = locale();
     const sum = (k: Exclude<keyof Report, "currency">) => reports.filter((r) => r[k] || reports.length === 1).map((r) => money(r[k], r.currency || undefined, language)).join(" + ") || money(0, library.currency, language);
     const count = (k: "orders" | "count") => String(reports.reduce((n, r) => n + r[k], 0));
     const some = (k: Exclude<keyof Report, "currency">) => reports.some((r) => r[k]);
@@ -200,14 +202,14 @@ export class OrdersView extends ItemView {
       box.createDiv({ cls: "raf-stat-n", text: value });
       box.createDiv({ cls: "raf-stat-text", text });
     };
-    stat(sum("total"), "sold", "is-main");
-    stat(count("orders"), count("orders") === "1" ? "order" : "orders");
-    stat(count("count"), count("count") === "1" ? "item" : "items");
-    for (const m of METHODS) if (some(m) || m === "cash" || m === "card") stat(sum(m), METHOD[m].toLowerCase());
-    if (some("due")) stat(sum("due"), "not paid yet", "is-wrong");
-    if (some("vat")) stat(sum("vat"), "VAT");
+    stat(sum("total"), t("sold"), "is-main");
+    stat(count("orders"), count("orders") === "1" ? t("order") : t("orders"));
+    stat(count("count"), count("count") === "1" ? t("item") : t("items"));
+    for (const m of METHODS) if (some(m) || m === "cash" || m === "card") stat(sum(m), small(t(METHOD[m])));
+    if (some("due")) stat(sum("due"), t("not paid yet"), "is-wrong");
+    if (some("vat")) stat(sum("vat"), t("VAT"));
     const unknown = reports.reduce((n, r) => n + r.unknown, 0);
-    if (orders.length > unknown && some("profit")) stat(sum("profit"), unknown ? `profit, without ${unknown} order${unknown > 1 ? "s" : ""} with no buy price` : "profit after VAT");
+    if (orders.length > unknown && some("profit")) stat(sum("profit"), unknown ? t`profit, without ${unknown} order${unknown > 1 ? "s" : ""} with no buy price` : t("profit after VAT"));
   }
 
   private row(file: TFile, order: Order): void {
@@ -218,8 +220,8 @@ export class OrdersView extends ItemView {
     const text = row.createDiv("raf-search-text");
     text.createDiv({ cls: "raf-search-title", text: order.lines.map((l) => (l.quantity > 1 ? `${l.quantity} × ${l.title}` : l.title)).join(", ") });
     text.createDiv({ cls: "raf-search-meta", text: [paidWith(order), order.customer, order.seller, numberOf(order)].filter(Boolean).join(" · ") });
-    if (TAG[state]) text.createDiv("raf-search-tags").createSpan({ cls: "raf-tag is-double", text: state === "unpaid" ? `${money(s.due, order.currency, getLanguage())} not paid yet` : TAG[state] });
-    row.createDiv({ cls: "raf-orders-total", text: money(s.total, order.currency, getLanguage()) });
+    if (tagOf(state)) text.createDiv("raf-search-tags").createSpan({ cls: "raf-tag is-double", text: state === "unpaid" ? t`${money(s.due, order.currency, locale())} not paid yet` : tagOf(state) });
+    row.createDiv({ cls: "raf-orders-total", text: money(s.total, order.currency, locale()) });
     row.addEventListener("click", () => void this.plugin.openBook(file, "tab"));
   }
 
@@ -227,8 +229,8 @@ export class OrdersView extends ItemView {
     const { library } = this;
     if (!library) return;
     const orders = this.chosen(library).map((o) => o.order);
-    if (!orders.length) return void new Notice("There are no orders to export.");
-    const file = await library.saveExport(safeName(`${library.name} orders ${today()}`), "xlsx", ordersFile(orders));
-    new Notice(`Saved ${orders.length} order${orders.length > 1 ? "s" : ""} in ${file.path}`);
+    if (!orders.length) return void new Notice(t("There are no orders to export."));
+    const file = await library.saveExport(safeName(t`${library.name} orders ${today()}`), "xlsx", ordersFile(orders));
+    new Notice(t`Saved ${orders.length} order${orders.length > 1 ? "s" : ""} in ${file.path}`);
   }
 }

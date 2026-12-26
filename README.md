@@ -13,11 +13,13 @@ Your books, comics, manga, movies, series, anime and music on a shelf. Scan a ba
 - **Many sources at once.** You decide which one ranks higher.
 - **Things without a barcode**, such as old books, or whole series: tick the volumes you have, and keep track of the episode, issue or chapter you are at.
 - **Tags, price, date and a photo of the bill** for each copy.
+- **Sell things:** turn a library into an inventory with stock, prices and VAT, and take orders on every linked phone.
 - **Your own files:** link an e-book, songs or a film, and read, listen or watch from its page.
 - **Your own covers and details** for things that no source knows.
 - **Import** from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs, LibraryThing, spreadsheets, databases and other vaults.
 - **Export** to Excel, SQLite, CSV, JSON and more, with only what you choose.
 - **Sync and scan with other devices** over Wi-Fi, with [LAN Link](https://github.com/kl012007/obsidian-lan-link). No account or server.
+- **English and Turkish.** Raf follows Obsidian's language, or the one you choose in its settings.
 
 ## Install
 
@@ -76,6 +78,8 @@ Scanning the ISBN of a single volume makes a note for that volume. If its source
 
 Tap **Add tags, price or bill** on an item's page. Each copy has its own tags that say what sets it apart, such as *Signed* or *Paperback*, and its own price, currency, date and photo of the bill, as *Copy 1*, *Copy 2* and so on. The photos are kept in the folder `Bills` of the library. In the notes these are the properties `price`, `currency`, `bought`, `bill` and `difference` (the tags), then `price 2` and so on, so you can use them in Bases. Export and import know them too.
 
+A library can have its own currency, which new prices in it start with. Choose it when you make the library, or change it later.
+
 ## Pages and templates
 
 Raf makes a `Library` folder with `Library.base`, your notes, covers and `Templates`. Change the templates, or add your own, for a review, a reading log or anything else. Settings has a default for each kind, and the command **Add a template to this note** extends a single note without losing what you wrote.
@@ -115,6 +119,34 @@ Commands, imports and exports use the library that you looked at last, and their
 If you change a library's folder in the settings, everything in it moves along. If you rename the folder in Obsidian, Raf follows. Should a library ever look in the wrong folder, its shelf says where the notes are, and **Show them again** brings them back. The settings list such folders too.
 
 Every device needs Raf 1.4 for this. Older versions keep syncing the first library.
+
+## Selling: inventories and orders
+
+![Stock, an order and the list of orders on a phone](docs/orders.png)
+
+Turn on **Inventory** when you make a library, or later with the pencil next to it in the settings. An inventory counts stock and takes orders. It has no reading status, progress or rating. You can turn it off again: nothing you noted is lost, it is only not shown.
+
+Both are optional when you turn it on:
+
+- **Currency** for all its prices.
+- **VAT** in percent, either already in your prices or added to the total. An item can have its own rate.
+
+**Stock.** Every scan of something counts one more. On an item's page you can change the stock, the sell price and, if you want to see your profit, the buy price.
+
+**Orders.** Press **New order** on the shelf, then scan or search for what you sell. For each one you can change the quantity and the price it was sold for. Under **Paid with** are cash, card, bank transfer and other. To split a payment, type the first part, such as 200 in cash, and tap **Card** to put the rest there. If you type more cash than the total, Raf says how much to give back. An order can also stay unpaid, or partly paid, until later.
+
+Selling takes the items out of stock. Change or cancel an order with the pencil on it. Cancelling puts everything back in stock.
+
+**On linked devices.** Every device that has the library can take orders, also while it is away. They arrive as soon as it is connected, and the other devices say what was sold and where. **Take orders on other devices** opens the order window on them.
+
+**All orders** are in the list behind **Orders**, for today, a week, a month or everything, with what was sold, how it was paid, VAT and profit. **Export** makes an Excel file of them. Each order is also a note in the folder `Orders`, and `Orders.base` shows them as a table.
+
+Good to know:
+
+- Each device needs Raf 2.0 or newer for orders. An older one doesn't get them.
+- Buy prices and profit sync too, so everyone with the library can see them.
+- If two devices that aren't connected both add stock to the same item, only one of the two changes stays. Sales are always all counted.
+- This is a record for yourself. It isn't a cash register and doesn't make legal invoices.
 
 ## Search and duplicates
 
@@ -164,7 +196,7 @@ Install LAN Link on each device too and connect them. Raf then keeps the librari
 - If both devices changed a note, the text of both is kept.
 - Deletions are only followed if you turn that on. They go to the trash.
 - Notes you move out of the library folder stay on the other device.
-- Comics, manga, series and anime only go to devices with Raf 1.6 or newer.
+- Comics, manga, series and anime only go to devices with Raf 1.6 or newer, and orders to 2.0 or newer.
 - Prices and photos of bills are synced too. Leave a library on one device if others shouldn't see them.
 - If the ISBN of one book is changed on several devices at the same time, you can end up with two notes for it.
 
@@ -181,6 +213,10 @@ Use several phones as scanners for one library at the same time. This needs LAN 
 The hub shows what each scanner scanned last, and what went wrong. From there you can try again, search by name, or add it yourself.
 
 **Labels**, such as shelf or column, are written on everything that is scanned. Set them for all scanners or for one, in the hub or on the phone. The + and − buttons go to the next or previous column. Scanning something you already have updates its labels, so that is also how to move things.
+
+## Language
+
+Raf speaks English and Turkish. **Language** at the top of its settings chooses one, or follows Obsidian. New templates and Bases tables are made in that language. Statuses such as `to read` stay English in the notes, so that devices in different languages understand each other, and are only shown in yours. Exports get headings in your language, and Raf imports both.
 
 ## Experimental: opening animation
 

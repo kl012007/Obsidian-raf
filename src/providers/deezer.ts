@@ -1,6 +1,7 @@
 import { BookData, compact, httpsUrl, names, toEan13, yearOf } from "../book";
 import { getJson } from "../http";
 import { bothForms, type Provider } from "./types";
+import { t } from "../words";
 
 const API = "https://api.deezer.com";
 
@@ -22,7 +23,7 @@ interface Album {
 /** Deezer reports problems inside a normal answer. 800 means that it doesn't know the album. */
 async function get<T extends { error?: { message?: string; code?: number } }>(path: string): Promise<T> {
   const res = await getJson<T>({ url: `${API}/${path}` });
-  if (res.error && res.error.code !== 800) throw new Error(res.error.message ?? "Deezer refused");
+  if (res.error && res.error.code !== 800) throw new Error(res.error.message ?? t("Deezer refused"));
   return res;
 }
 

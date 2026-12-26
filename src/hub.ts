@@ -4,11 +4,12 @@ import { LabelEditor } from "./label-editor";
 import { Label, labelText } from "./labels";
 import type RafPlugin from "./main";
 import { SHARED, type Scan } from "./sync";
+import { locale, t } from "./words";
 
 export const HUB = "raf-hub";
 
 const ICON: Record<Scan["state"], string> = { busy: "loader", added: "check", exists: "copy-check", missing: "circle-help", failed: "triangle-alert" };
-const WORD: Record<Scan["state"], string> = { busy: "Looking it up…", added: "Added", exists: "Duplicate: was here already", missing: "No source knows it", failed: "Couldn't look it up" };
+const wordFor = (state: Scan["state"]): string => ({ busy: t("Looking it up…"), added: t("Added"), exists: t("Duplicate: was here already"), missing: t("No source knows it"), failed: t("Couldn't look it up") })[state];
 
 /** Live overview of every scanner: what each one scanned last, what it writes on it, and what went wrong. */
 export class HubView extends ItemView {
@@ -27,7 +28,7 @@ export class HubView extends ItemView {
     return HUB;
   }
   getDisplayText(): string {
-    return "Scan hub";
+    return t("Scan hub");
   }
   getIcon(): string {
     return "scan-barcode";
@@ -42,13 +43,13 @@ export class HubView extends ItemView {
     this.stats = head.createDiv("raf-hub-stats");
     const buttons = head.createDiv("raf-hub-buttons");
     const button = (text: string, run: () => void, cls = "") => buttons.createEl("button", { text, cls }).addEventListener("click", run);
-    button("Open the scanners", () => sync.askForScanner(), "mod-cta");
-    button("Connect a scanner", () => sync.open());
-    button("Scan here", () => this.plugin.openScanner());
+    button(t("Open the scanners"), () => sync.askForScanner(), "mod-cta");
+    button(t("Connect a scanner"), () => sync.open());
+    button(t("Scan here"), () => this.plugin.openScanner());
 
     const all = el.createDiv("raf-hub-all");
-    all.createDiv({ cls: "raf-hub-title", text: "On every scanner" });
-    all.createDiv({ cls: "raf-hub-hint", text: "Written on everything that is scanned. Each scanner can also have its own, changed here or on the device." });
+    all.createDiv({ cls: "raf-hub-title", text: t("On every scanner") });
+    all.createDiv({ cls: "raf-hub-hint", text: t("Written on everything that is scanned. Each scanner can also have its own, changed here or on the device.") });
     this.editor(SHARED, all);
     this.trouble = el.createDiv("raf-hub-trouble");
     this.grid = el.createDiv("raf-hub-grid");
@@ -88,7 +89,7 @@ export class HubView extends ItemView {
 
   private name(id: string): string {
     const { sync } = this.plugin;
-    return id === sync.me ? "This device" : (sync.names.get(id) ?? "A device");
+    return id === sync.me ? t("This device") : (sync.names.get(id) ?? t("A device"));
   }
 
   private editor(id: string, parent: HTMLElement): void {
@@ -110,11 +111,11 @@ export class HubView extends ItemView {
       box.createDiv({ cls: "raf-stat-n", text: String(n) });
       box.createDiv({ cls: "raf-stat-text", text });
     };
-    stat(sync.ready.filter((p) => p.id !== sync.me).length, "connected");
-    stat(sync.scans.length, "scanned");
-    stat(count((s) => s.state === "added"), "added");
-    stat(count((s) => s.state === "busy"), "in progress");
-    stat(wrong.length, "need you", wrong.length ? "is-wrong" : "");
+    stat(sync.ready.filter((p) => p.id !== sync.me).length, t("connected"));
+    stat(sync.scans.length, t("scanned"));
+    stat(count((s) => s.state === "added"), t("added"));
+    stat(count((s) => s.state === "busy"), t("in progress"));
+    stat(wrong.length, t("need you"), wrong.length ? "is-wrong" : "");
 
     this.contentEl.toggleClass("is-empty", !ids.length);
     this.drawTrouble(wrong);
@@ -129,8 +130,8 @@ export class HubView extends ItemView {
     this.grid.querySelector(".raf-hub-none")?.remove();
     if (!ids.length) {
       const none = this.grid.createDiv("raf-hub-none");
-      none.createDiv({ cls: "raf-welcome-title", text: "No scanner yet" });
-      none.createEl("p", { text: "Connect one or more phones with LAN Link, then open their scanners from here." });
+      none.createDiv({ cls: "raf-welcome-title", text: t("No scanner yet") });
+      none.createEl("p", { text: t("Connect one or more phones with LAN Link, then open their scanners from here.") });
     }
     for (const id of ids) this.drawCard(id);
     this.editors.forEach((e) => e.update());
@@ -154,15 +155,15 @@ export class HubView extends ItemView {
     head.empty();
     head.createSpan({ cls: `raf-dot${peer || id === sync.me ? " is-on" : ""}` });
     head.createSpan({ cls: "raf-hub-name", text: this.name(id) });
-    head.createSpan({ cls: "raf-hub-count", text: peer || id === sync.me ? `${scans.length} scanned` : `${scans.length} scanned · away` });
+    head.createSpan({ cls: "raf-hub-count", text: peer || id === sync.me ? t`${scans.length} scanned` : t`${scans.length} scanned · away` });
     if (peer) {
-      const b = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": `Open the scanner on ${peer.name}` } });
+      const b = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": t`Open the scanner on ${peer.name}` } });
       setIcon(b, "scan-barcode");
       b.addEventListener("click", () => sync.askForScanner([peer]));
     }
     this.pickLibrary(card.querySelector<HTMLElement>(".raf-hub-into"), id);
     list.empty();
-    if (!scans.length) list.createDiv({ cls: "raf-hub-hint", text: "Nothing scanned yet." });
+    if (!scans.length) list.createDiv({ cls: "raf-hub-hint", text: t("Nothing scanned yet.") });
     for (const s of scans.slice(0, 8)) this.drawScan(list, s);
   }
 
@@ -177,8 +178,8 @@ export class HubView extends ItemView {
     el.dataset.state = state;
     el.empty();
     if (!state) return;
-    el.createSpan({ cls: "raf-label-name", text: "Add to" });
-    const select = el.createEl("select", { cls: "dropdown", attr: { "aria-label": `Library for ${this.name(id)}` } });
+    el.createSpan({ cls: "raf-label-name", text: t("Add to") });
+    const select = el.createEl("select", { cls: "dropdown", attr: { "aria-label": t`Library for ${this.name(id)}` } });
     for (const l of libraries) select.createEl("option", { value: l.id, text: l.name });
     select.value = now;
     select.addEventListener("change", () => (mine ? this.plugin.choose(select.value) : sync.setLibraryFor(id, select.value)));
@@ -190,14 +191,14 @@ export class HubView extends ItemView {
     setIcon(row.createSpan("raf-hub-icon"), ICON[s.state]);
     const text = row.createDiv("raf-hub-scan-text");
     text.createDiv({ cls: "raf-hub-scan-title", text: s.title ?? s.code });
-    text.createDiv({ cls: "raf-hub-hint", text: [s.copies !== undefined ? (inventory ? `Now ${s.copies} in stock` : `Duplicate: now ${s.copies} copies`) : WORD[s.state], this.plugin.libraries.length > 1 ? this.plugin.libraryById(s.lib)?.name : "", labelText(s.labels)].filter(Boolean).join(" · ") });
-    row.createSpan({ cls: "raf-hub-hint", text: new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
+    text.createDiv({ cls: "raf-hub-hint", text: [s.copies !== undefined ? (inventory ? t`Now ${s.copies} in stock` : t`Duplicate: now ${s.copies} copies`) : wordFor(s.state), this.plugin.libraries.length > 1 ? this.plugin.libraryById(s.lib)?.name : "", labelText(s.labels)].filter(Boolean).join(" · ") });
+    row.createSpan({ cls: "raf-hub-hint", text: new Date(s.at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
     const file = s.path ? this.app.vault.getFileByPath(s.path) : null;
     if (file) {
       row.addClass("is-link");
       row.addEventListener("click", () => void this.plugin.openBook(file, "tab"));
       if (s.state === "exists" && s.copies === undefined) {
-        const more = row.createEl("button", { text: "Add copy", attr: { "aria-label": "Count this as another copy" } });
+        const more = row.createEl("button", { text: t("Add copy"), attr: { "aria-label": t("Count this as another copy") } });
         more.addEventListener("click", (e) => {
           e.stopPropagation();
           more.disabled = true;
@@ -207,7 +208,7 @@ export class HubView extends ItemView {
           });
         });
       } else if (s.copies && !inventory) {
-        row.createEl("button", { text: "Tag copy", attr: { "aria-label": "Say what sets this copy apart" } }).addEventListener("click", (e) => {
+        row.createEl("button", { text: t("Tag copy"), attr: { "aria-label": t("Say what sets this copy apart") } }).addEventListener("click", (e) => {
           e.stopPropagation();
           this.plugin.openPurchases(file);
         });
@@ -220,27 +221,27 @@ export class HubView extends ItemView {
     const { sync } = this.plugin;
     const el = this.trouble;
     el.empty();
-    for (const { name } of sync.silent) el.createDiv({ cls: "raf-hub-warn", text: `${name} is connected, but Raf isn't answering there. Turn it on or update it.` });
+    for (const { name } of sync.silent) el.createDiv({ cls: "raf-hub-warn", text: t`${name} is connected, but Raf isn't answering there. Turn it on or update it.` });
     if (!wrong.length) return;
     const head = el.createDiv("raf-hub-card-head");
-    head.createSpan({ cls: "raf-hub-title", text: "These need you" });
+    head.createSpan({ cls: "raf-hub-title", text: t("These need you") });
     const failed = wrong.filter((s) => s.state === "failed");
-    if (failed.length > 1) head.createEl("button", { text: `Try ${failed.length} again` }).addEventListener("click", () => [...failed].reverse().forEach((s) => this.retry(s)));
+    if (failed.length > 1) head.createEl("button", { text: t`Try ${failed.length} again` }).addEventListener("click", () => [...failed].reverse().forEach((s) => this.retry(s)));
     for (const s of wrong.slice(0, 50)) {
       const row = this.drawScan(el, s);
       row.querySelector(".raf-hub-scan-text .raf-hub-hint")?.prepend(`${this.name(s.by)} · `);
       const buttons = row.createDiv("raf-hub-fix");
       const button = (text: string, run: () => void) => buttons.createEl("button", { text }).addEventListener("click", run);
-      button("Try again", () => this.retry(s));
-      button("Search by name", () => {
+      button(t("Try again"), () => this.retry(s));
+      button(t("Search by name"), () => {
         this.plugin.choose(s.lib);
         this.plugin.openSearch("", s.code);
       });
-      button("Add it yourself", () => {
+      button(t("Add it yourself"), () => {
         this.plugin.choose(s.lib);
         this.plugin.openForm(withCode({ source: "", kind: toIsbn13(s.code) ? "book" : "movie" }, s.code));
       });
-      button("Dismiss", () => {
+      button(t("Dismiss"), () => {
         sync.scans.remove(s);
         sync.trigger("change");
       });

@@ -6,6 +6,7 @@ import { isPrint } from "./kinds";
 import type RafPlugin from "./main";
 import { fits, inOrder, insideLink, MEDIA, readMedia, toUrl, typeOf, USUAL } from "./media";
 import { creators } from "./library";
+import { t } from "./words";
 
 const MOST = 60;
 
@@ -20,7 +21,7 @@ export class FilesModal extends Modal {
     const library = plugin.libraryOf(this.file);
     const item = itemOf(library, this.file);
     this.modalEl.addClass("raf-find");
-    this.setTitle(`Files of ${item.title}`);
+    this.setTitle(t`Files of ${item.title}`);
 
     const input = el.createEl("input", { type: "file" });
     input.multiple = true;
@@ -29,7 +30,7 @@ export class FilesModal extends Modal {
     input.hide();
     const button = el.createEl("button", { cls: "mod-cta raf-import-choose" });
     setIcon(button.createSpan(), "folder-open");
-    const label = button.createSpan({ text: "Choose files on this device" });
+    const label = button.createSpan({ text: t("Choose files on this device") });
     button.addEventListener("click", () => input.click());
     input.addEventListener("change", () => {
       const files = [...(input.files ?? [])];
@@ -38,16 +39,16 @@ export class FilesModal extends Modal {
       button.disabled = true;
       void this.take(files, (n) => label.setText(n)).finally(() => {
         button.disabled = false;
-        label.setText("Choose files on this device");
+        label.setText(t("Choose files on this device"));
       });
     });
     if (Platform.isDesktopApp) {
-      new Setting(el).setName("Copy into the vault").setDesc("Then they also work on your other devices, if your vault gets there. Otherwise only the link is kept, and the files stay where they are.").addToggle((t) =>
+      new Setting(el).setName(t("Copy into the vault")).setDesc(t("Then they also work on your other devices, if your vault gets there. Otherwise only the link is kept, and the files stay where they are.")).addToggle((t) =>
         t.setValue(plugin.settings.copyFiles).onChange((v) => void plugin.save({ copyFiles: v }))
       );
-    } else el.createEl("p", { cls: "setting-item-description", text: "They are copied into the vault, because a phone doesn't let Obsidian open them elsewhere. For a big film, put it in the vault's folder with your files app and choose it below." });
+    } else el.createEl("p", { cls: "setting-item-description", text: t("They are copied into the vault, because a phone doesn't let Obsidian open them elsewhere. For a big film, put it in the vault's folder with your files app and choose it below.") });
 
-    el.createDiv("raf-export-head").createSpan({ text: "Or from your vault" });
+    el.createDiv("raf-export-head").createSpan({ text: t("Or from your vault") });
     const props = library.props(this.file) ?? {};
     const code = isPrint(item.kind) ? props.isbn : props.barcode;
     const usual = USUAL[item.kind];
@@ -56,7 +57,7 @@ export class FilesModal extends Modal {
       return type ? [{ f, words: fold(f.path), type: usual.indexOf(type), fit: fits(f.path, item.title, creators(props, item.kind), code ? String(code) : undefined) }] : [];
     });
     all.sort((a, b) => b.fit - a.fit || a.type - b.type || inOrder(a.f.path, b.f.path));
-    const search = el.createEl("input", { type: "search", placeholder: "Search by name", cls: "raf-find-input" });
+    const search = el.createEl("input", { type: "search", placeholder: t("Search by name"), cls: "raf-find-input" });
     const list = el.createDiv("raf-search-list");
     const draw = () => {
       list.empty();
@@ -69,7 +70,7 @@ export class FilesModal extends Modal {
         setIcon(row.createSpan("raf-file-icon"), on ? "check" : "plus");
         const text = row.createDiv("raf-file-text");
         text.createDiv({ cls: "raf-file-name", text: f.name });
-        text.createDiv({ cls: "raf-file-about", text: [f.parent?.path, fit ? "looks right" : ""].filter(Boolean).join(" · ") });
+        text.createDiv({ cls: "raf-file-about", text: [f.parent?.path, fit ? t("looks right") : ""].filter(Boolean).join(" · ") });
         row.addEventListener("click", () => {
           row.disabled = true;
           const work = on ? library.unlink(this.file, this.linked().find((m) => m.inside === f.path)?.raw ?? "") : library.link(this.file, [insideLink(f.path)]);
@@ -77,8 +78,8 @@ export class FilesModal extends Modal {
           void work.then(() => window.setTimeout(draw, 300));
         });
       }
-      if (found.length > MOST) list.createEl("p", { cls: "raf-empty", text: `And ${found.length - MOST} more. Search to find the right one.` });
-      if (!found.length) list.createEl("p", { cls: "raf-empty", text: all.length ? "No file with that name." : "There are no e-books, music or films in your vault yet." });
+      if (found.length > MOST) list.createEl("p", { cls: "raf-empty", text: t`And ${found.length - MOST} more. Search to find the right one.` });
+      if (!found.length) list.createEl("p", { cls: "raf-empty", text: all.length ? t("No file with that name.") : t("There are no e-books, music or films in your vault yet.") });
     };
     search.addEventListener("input", draw);
     draw();
@@ -98,7 +99,7 @@ export class FilesModal extends Modal {
     const wrong: string[] = [];
     for (const [i, file] of files.sort((a, b) => inOrder(a.name, b.name)).entries()) {
       if (!typeOf(file.name)) {
-        wrong.push(`${file.name} is no e-book, music or film.`);
+        wrong.push(t`${file.name} is no e-book, music or film.`);
         continue;
       }
       const path = pathOf(file);
@@ -107,21 +108,21 @@ export class FilesModal extends Modal {
       if (here) links.push(insideLink(here.path));
       else if (url && !this.plugin.settings.copyFiles) links.push(url);
       else {
-        say(`Copying ${files.length > 1 ? `${i + 1} of ${files.length}` : file.name}…`);
+        say(t`Copying ${files.length > 1 ? t`${i + 1} of ${files.length}` : file.name}…`);
         try {
           const to = await library.placeFor(this.file, file.name, file.size);
           if (to.make) await copyIn(this.app, file, to.path);
           links.push(insideLink(to.path));
         } catch (e) {
           console.error("Raf: could not copy", file.name, e);
-          wrong.push(`${file.name} couldn't be copied. ${(e as Error).message}`);
+          wrong.push(t`${file.name} couldn't be copied. ${(e as Error).message}`);
         }
       }
     }
     if (links.length) await library.link(this.file, links);
     if (wrong.length) new Notice(wrong.slice(0, 5).join("\n"), 10_000);
     if (!links.length) return;
-    new Notice(`Linked ${links.length} file${links.length === 1 ? "" : "s"}`);
+    new Notice(t`Linked ${links.length} file${links.length === 1 ? "" : "s"}`);
     this.close();
   }
 }

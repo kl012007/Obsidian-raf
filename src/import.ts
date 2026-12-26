@@ -11,6 +11,7 @@ import { codeOfCurrency, parseMoney } from "./purchase";
 import { canLabel } from "./labels";
 import type { Props } from "./sync-core";
 import { splitNote } from "./template";
+import { inEnglish, inLanguage, t } from "./words";
 
 /** One thing from a file, ready to be put in the library. */
 export interface Incoming {
@@ -145,20 +146,20 @@ function read(path: string, data: Uint8Array, pictures: Map<string, Uint8Array>,
   const name = path.split("/").pop()?.replace(/\.[^.]*$/, "") ?? path;
   const start = String.fromCharCode(...data.subarray(0, 16));
   if (start.startsWith("SQLite format 3")) return readSqlite(data);
-  if (start.startsWith("\xd0\xcf\x11\xe0")) throw new Error("This is an old Excel file (.xls). Open it in Excel or Google Sheets and save it as .xlsx or .csv.");
-  if (start.startsWith("%PDF") || imageLike(start)) throw new Error("Raf can't read lists from a PDF or a picture.");
+  if (start.startsWith("\xd0\xcf\x11\xe0")) throw new Error(t("This is an old Excel file (.xls). Open it in Excel or Google Sheets and save it as .xlsx or .csv."));
+  if (start.startsWith("%PDF") || imageLike(start)) throw new Error(t("Raf can't read lists from a PDF or a picture."));
   if (start.startsWith("PK")) {
     if (depth > 1) return [];
     let total = 0;
     const files = unzipSync(data, {
       filter: (f) => {
         total += f.originalSize;
-        if (total > 1_500_000_000) throw new Error("This zip is too big to open.");
+        if (total > 1_500_000_000) throw new Error(t("This zip is too big to open."));
         return !f.name.endsWith("/") && !/(^|\/)(__MACOSX|\.[^/]+)(\/|$)/.test(f.name);
       },
     });
     if (files["xl/workbook.xml"]) return readXlsx(files);
-    if (files["content.xml"] && files.mimetype) throw new Error("Save this LibreOffice file as .xlsx or .csv first.");
+    if (files["content.xml"] && files.mimetype) throw new Error(t("Save this LibreOffice file as .xlsx or .csv first."));
     const paths = Object.keys(files);
     for (const p of paths) if (/\.(jpe?g|png|webp|gif)$/i.test(p)) pictures.set(p, files[p]);
     const notes = paths.filter((p) => /\.md$/i.test(p)).map((p) => ({ path: p, text: readText(files[p]) }));
@@ -171,9 +172,9 @@ function read(path: string, data: Uint8Array, pictures: Map<string, Uint8Array>,
   if (/\.md$/i.test(path)) {
     const sheet = notesToSheet([{ path, text }]);
     if (sheet.length) return sheet;
-    throw new Error("This note isn't about a book, movie or album.");
+    throw new Error(t("This note isn't about a book, movie or album."));
   }
-  if (/^\s*</.test(text) || text.includes("\0")) throw new Error("Raf can't read this kind of file. Try Excel (.xlsx), CSV, JSON, SQLite or a zip of notes.");
+  if (/^\s*</.test(text) || text.includes("\0")) throw new Error(t("Raf can't read this kind of file. Try Excel (.xlsx), CSV, JSON, SQLite or a zip of notes."));
   return [readCsv(text, name, isRowOfNames)];
 }
 
@@ -184,7 +185,7 @@ function readJson(text: string, name: string): Sheet[] {
   try {
     json = JSON.parse(text.replace(/^\ufeff/, ""));
   } catch {
-    throw new Error("This JSON has a mistake in it, so it can't be read.");
+    throw new Error(t("This JSON has a mistake in it, so it can't be read."));
   }
   const isRow = (x: unknown): x is Props => !!x && typeof x === "object" && !Array.isArray(x);
   const lists = Array.isArray(json) ? [[name, json] as const] : isRow(json) ? Object.entries(json).filter((e): e is [string, unknown[]] => Array.isArray(e[1])) : [];
@@ -231,9 +232,11 @@ function target(column: string, sample: unknown[], app: (typeof APPS)[number] | 
   const told = app?.fields?.[head];
   if (told !== undefined) return told;
   // Raf's own export writes "Column" for a property called "column".
-  const own = library.find((p) => p === column) ?? library.find((p) => columnLabel(p) === column);
-  if (NAMES[head] && !(head === "note" && own === undefined && !sample.some((v) => String(v ?? "").length > 80))) return NAMES[head];
-  if (NOISE.test(head)) return "";
+  const english = inEnglish(column);
+  const own = library.find((p) => p === column) ?? library.find((p) => [column, english].includes(inLanguage("en", () => columnLabel(p))));
+  const known = NAMES[head] ?? NAMES[fold(english)];
+  if (known && !(fold(english) === "note" && own === undefined && !sample.some((v) => String(v ?? "").length > 80))) return known;
+  if (NOISE.test(head) || NOISE.test(fold(english))) return "";
   const filled = sample.filter((v) => v !== null && v !== undefined && v !== "");
   if (/^column \d+$/.test(head)) {
     // No names, so the values have to tell.
@@ -243,7 +246,7 @@ function target(column: string, sample: unknown[], app: (typeof APPS)[number] | 
     return "";
   }
   if (app || !filled.length) return "";
-  const name = own ?? (/^\p{Lu}\P{Lu}*$/u.test(column) ? column.toLocaleLowerCase("en") : column).trim();
+  const name = own ?? (/^\p{Lu}\P{Lu}*$/u.test(english) ? english.toLocaleLowerCase("en") : english).trim();
   return canLabel(name) || ["tags", "aliases"].includes(name) ? `keep:${name}` : "";
 }
 
@@ -475,8 +478,10 @@ const CARD = "```raf\n```";
 export function putUnder(body: string, heading: string, text: string | undefined): string {
   if (!text || body.includes(text)) return body;
   const lines = body.trimEnd().split("\n");
-  const at = lines.findIndex((l) => new RegExp(`^#{1,6}\\s+${heading}\\s*$`, "i").test(l));
-  if (at < 0) return `${lines.join("\n")}\n\n## ${heading}\n\n${text}\n`.trimStart();
+  // The template may have been made in the other language.
+  const same = [heading, inLanguage("tr", () => t(heading))].join("|");
+  const at = lines.findIndex((l) => new RegExp(`^#{1,6}\\s+(?:${same})\\s*$`, "i").test(l));
+  if (at < 0) return `${lines.join("\n")}\n\n## ${t(heading)}\n\n${text}\n`.trimStart();
   const next = lines.findIndex((l, i) => i > at && /^#{1,6}\s/.test(l));
   const [before, after] = next < 0 ? [lines, []] : [lines.slice(0, next), lines.slice(next)];
   return [before.join("\n").trimEnd(), "", text, ...(after.length ? ["", ...after] : [""])].join("\n").replace(/\n*$/, "\n");

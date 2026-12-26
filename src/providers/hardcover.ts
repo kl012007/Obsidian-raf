@@ -1,6 +1,7 @@
 import { BookData, compact, httpsUrl, languageName, names, pagesOf, toIsbn13, yearOf } from "../book";
 import { postJson } from "../http";
 import type { Provider } from "./types";
+import { t } from "../words";
 
 interface Edition {
   title?: string;
@@ -34,7 +35,7 @@ async function query<T>(key: string, text: string, variables: Record<string, unk
     { query: text, variables },
     { Authorization: /^bearer /i.test(key) ? key : `Bearer ${key}` }
   );
-  if (!res.data) throw new Error(res.errors?.[0]?.message ?? "Unexpected answer");
+  if (!res.data) throw new Error(res.errors?.[0]?.message ?? t("Unexpected answer"));
   return res.data;
 }
 

@@ -4,10 +4,11 @@ import type { Entry } from "./export";
 import { isPrint, Kind } from "./kinds";
 import { readPurchase, slotsOf } from "./purchase";
 import type { Props } from "./sync-core";
+import { t } from "./words";
 
 const MOST = 10;
 const usual = (kind: Kind): string[] =>
-  isPrint(kind) ? ["Signed", "First edition", "Hardcover", "Paperback", "Gift", "Damaged"] : ["Signed", "Limited edition", "Sealed", "Gift", "Damaged"];
+  isPrint(kind) ? [t("Signed"), t("First edition"), t("Hardcover"), t("Paperback"), t("Gift"), t("Damaged")] : [t("Signed"), t("Limited edition"), t("Sealed"), t("Gift"), t("Damaged")];
 
 /** What the user has called copies before, the most common first, and then what is usual for such a thing. */
 export function suggestTags(entries: Entry[], kind: Kind): string[] {
@@ -44,7 +45,7 @@ export function tagPicker(el: HTMLElement, chosen: string[], suggested: string[]
     }
   };
   const row = box.createDiv("raf-copy-own");
-  const input = row.createEl("input", { type: "text", placeholder: "Another tag", attr: { "aria-label": label, enterkeyhint: "done" } });
+  const input = row.createEl("input", { type: "text", placeholder: t("Another tag"), attr: { "aria-label": label, enterkeyhint: "done" } });
   const finish = () => {
     const more = input.value.split(",").map((t) => t.trim()).filter(Boolean);
     input.value = "";
@@ -55,7 +56,7 @@ export function tagPicker(el: HTMLElement, chosen: string[], suggested: string[]
     }
     if (more.length) draw();
   };
-  const add = row.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": "Add this tag" } });
+  const add = row.createEl("button", { cls: "clickable-icon", type: "button", attr: { "aria-label": t("Add this tag") } });
   setIcon(add, "plus");
   add.addEventListener("click", finish);
   input.addEventListener("keydown", (e) => {
@@ -70,5 +71,5 @@ export function tagPicker(el: HTMLElement, chosen: string[], suggested: string[]
 /** "Copy 2: Signed, Gift", for each copy that has tags. */
 export const differences = (props: Props): string[] => {
   const n = slotsOf(props);
-  return Array.from({ length: n }, (_, i) => readPurchase(props, i + 1).difference?.join(", ") ?? "").flatMap((t, i) => (t ? [n > 1 ? `Copy ${i + 1}: ${t}` : t] : []));
+  return Array.from({ length: n }, (_, i) => readPurchase(props, i + 1).difference?.join(", ") ?? "").flatMap((tags, i) => (tags ? [n > 1 ? t`Copy ${i + 1}: ${tags}` : tags] : []));
 };

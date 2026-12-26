@@ -1,5 +1,6 @@
 import { App, FileSystemAdapter, Platform, TFile } from "obsidian";
 import type { Media } from "./media";
+import { t } from "./words";
 
 // Files outside the vault only work on computers: phones don't let an app keep a link to them.
 
@@ -39,7 +40,7 @@ export async function copyIn(app: App, file: File, to: string): Promise<void> {
   const fs = load<Fs>("fs");
   // Without reading it: a film doesn't fit in memory.
   if (from && fs && adapter instanceof FileSystemAdapter) await fs.promises.copyFile(from, adapter.getFullPath(to), 1);
-  else if (file.size > MOST_IN_MEMORY) throw new Error("It is too big for that here. Put it in the vault with your files app instead.");
+  else if (file.size > MOST_IN_MEMORY) throw new Error(t("It is too big for that here. Put it in the vault with your files app instead."));
   else await app.vault.createBinary(to, await file.arrayBuffer());
 }
 
@@ -68,9 +69,9 @@ export const opensHere = (app: App, f: Found): boolean => !!f.file && !!(app as 
 
 /** Opens it in the app that the device uses for such files. Returns what went wrong. */
 export async function openOutside(app: App, m: Media, f: Found): Promise<string> {
-  if (!f.file) return (await load<Electron>("electron")?.shell.openPath(native(m.outside ?? ""))) ?? "This only works on a computer.";
+  if (!f.file) return (await load<Electron>("electron")?.shell.openPath(native(m.outside ?? ""))) ?? t("This only works on a computer.");
   const open = (app as WithDefaults).openWithDefaultApp;
-  if (!open) return "This device can't open files in other apps.";
+  if (!open) return t("This device can't open files in other apps.");
   open.call(app, f.file.path);
   return "";
 }

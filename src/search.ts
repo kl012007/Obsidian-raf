@@ -6,6 +6,7 @@ import { isPrint, Kind, KIND } from "./kinds";
 import { lookupCode, SearchHit, searchText, SourceReport } from "./lookup";
 import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
+import { small, t } from "./words";
 
 /** Finds something by name or code. */
 export class SearchModal extends Modal {
@@ -19,13 +20,13 @@ export class SearchModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("raf-search");
-    this.setTitle(this.plugin.library.inventory ? "Add to your inventory" : "Add to your shelf");
+    this.setTitle(this.plugin.library.inventory ? t("Add to your inventory") : t("Add to your shelf"));
     libraryPicker(this.contentEl, this.plugin, () => {
       this.query = input.value.trim();
       this.template = undefined;
       this.onClose();
       this.onOpen();
-    }, "Add to");
+    }, t("Add to"));
     kindTabs(this.contentEl, this.kind, (k) => {
       this.kind = k;
       this.plugin.lastKind = k;
@@ -36,13 +37,13 @@ export class SearchModal extends Modal {
     const form = this.contentEl.createEl("form", { cls: "raf-search-form" });
     const input = form.createEl("input", { type: "search", value: this.query });
     input.enterKeyHint = "search";
-    form.createEl("button", { text: "Search", type: "submit", cls: "mod-cta" });
+    form.createEl("button", { text: t("Search"), type: "submit", cls: "mod-cta" });
 
     const names = this.plugin.library.templateNames();
-    const template = new Setting(this.contentEl).setName("Page template");
+    const template = new Setting(this.contentEl).setName(t("Page template"));
     template.settingEl.toggle(this.plugin.settings.chooseTemplate && names.length > 1);
     this.onKind = () => {
-      input.placeholder = `Title, ${KIND[this.kind].creatorLabel.toLowerCase()} or ${isPrint(this.kind) ? "ISBN" : "barcode"}`;
+      input.placeholder = t`Title, ${small(t(KIND[this.kind].creatorLabel))} or ${isPrint(this.kind) ? t("ISBN") : t("barcode")}`;
       template.clear().addDropdown((d) => {
         names.forEach((n) => d.addOption(n, n));
         d.setValue(this.plugin.library.templateFor(this.kind)).onChange((v) => (this.template = v));
@@ -87,12 +88,12 @@ export class SearchModal extends Modal {
     if (run !== this.run) return;
 
     list.empty();
-    if (!hits.length) list.createEl("p", { cls: "raf-empty", text: "Nothing found." });
+    if (!hits.length) list.createEl("p", { cls: "raf-empty", text: t("Nothing found.") });
     for (const hit of hits.slice(0, 30)) this.row(list, hit, !!code);
 
     const problems = report.filter((r) => r.state === "failed");
-    if (problems.length) foot.createEl("p", { text: `No answer from ${problems.map((r) => `${r.name} (${r.error})`).join(", ")}.` });
-    foot.createEl("button", { text: hits.length ? "Not here? Add it yourself" : "Add it yourself" }).addEventListener("click", () => {
+    if (problems.length) foot.createEl("p", { text: t`No answer from ${problems.map((r) => `${r.name} (${r.error})`).join(", ")}.` });
+    foot.createEl("button", { text: hits.length ? t("Not here? Add it yourself") : t("Add it yourself") }).addEventListener("click", () => {
       const own = code ?? this.code;
       const draft: BookData = { source: "", kind: code && toIsbn13(code) && !isPrint(this.kind) ? "book" : this.kind, title: code ? "" : query };
       this.close();
@@ -111,9 +112,9 @@ export class SearchModal extends Modal {
     }
     const text = row.createDiv("raf-search-text");
     text.createDiv({ cls: "raf-search-title", text: b.title });
-    text.createDiv({ cls: "raf-search-meta", text: [b.authors?.join(", "), b.publisher, b.year, b.whole && b.kind === "comic" ? b.language : "", b.whole && b.volumes ? `${b.volumes} volumes` : "", b.whole && b.issues ? `${b.issues} issues` : "", b.episodes ? `${b.episodes} episodes` : "", b.format, b.discs && b.discs > 1 ? `${b.discs} discs` : "", b.edition].filter(Boolean).join(" · ") });
+    text.createDiv({ cls: "raf-search-meta", text: [b.authors?.join(", "), b.publisher, b.year, b.whole && b.kind === "comic" ? b.language : "", b.whole && b.volumes ? t`${b.volumes} volumes` : "", b.whole && b.issues ? t`${b.issues} issues` : "", b.episodes ? t`${b.episodes} episodes` : "", b.format, b.discs && b.discs > 1 ? t`${b.discs} discs` : "", b.edition].filter(Boolean).join(" · ") });
     const tags = text.createDiv("raf-search-tags");
-    if (this.plugin.library.find(b)) tags.createSpan({ cls: "raf-tag is-owned", text: this.plugin.library.inventory ? "In your inventory" : "On your shelf" });
+    if (this.plugin.library.find(b)) tags.createSpan({ cls: "raf-tag is-owned", text: this.plugin.library.inventory ? t("In your inventory") : t("On your shelf") });
     for (const s of b.source.split(", ")) tags.createSpan({ cls: "raf-tag", text: s });
     row.addEventListener("click", () => {
       void this.add(() => (complete && !this.code ? this.plugin.library.add(b, this.template) : this.plugin.library.addHit(hit, this.template, this.code)), row);
@@ -133,7 +134,7 @@ export class SearchModal extends Modal {
       }
       if (file) await this.plugin.added(file, this.code);
     } catch (e) {
-      new Notice(`Couldn't add it: ${(e as Error).message}`);
+      new Notice(t`Couldn't add it: ${(e as Error).message}`);
       this.contentEl.removeClass("is-busy");
       el.removeClass("is-loading");
     }

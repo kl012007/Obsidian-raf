@@ -1,3 +1,4 @@
+import { t } from "./words";
 /** What gets written on everything that is scanned, such as which shelf or column it stands in. */
 export interface Label {
   name: string;
@@ -41,7 +42,7 @@ export const laterOf = (a: Labels, b: Labels): Labels =>
 export const labelProps = (list: Label[]): Record<string, string | number> =>
   Object.fromEntries(list.filter((l) => l.value.trim()).map((l) => [l.name, /^-?(0|[1-9]\d{0,8})$/.test(l.value.trim()) ? Number(l.value) : l.value.trim()]));
 
-export const labelText = (list: Label[]): string => list.filter((l) => l.value.trim()).map((l) => `${l.name} ${l.value.trim()}`).join(" · ");
+export const labelText = (list: Label[]): string => list.filter((l) => l.value.trim()).map((l) => `${t(l.name)} ${l.value.trim()}`).join(" · ");
 
 /** The next column, shelf or box: "3" becomes "4", "A2" becomes "A3" and "B" becomes "C". */
 export function step(value: string, by: 1 | -1): string {

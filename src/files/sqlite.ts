@@ -1,4 +1,5 @@
 import { Cell, Sheet, Table, unique, utf8 } from "./table";
+import { t } from "../words";
 
 // Writes and reads the SQLite file format itself (https://www.sqlite.org/fileformat2.html).
 // The real SQLite would make the plugin twice as big, and only these few parts of it are needed.
@@ -177,7 +178,7 @@ function join(parts: Uint8Array[]): Uint8Array {
 /** The tables of a database, up to `most` rows of each. */
 export function readSqlite(file: Uint8Array, most = 50_000): Sheet[] {
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
-  if (new TextDecoder().decode(file.subarray(0, 15)) !== "SQLite format 3") throw new Error("This isn't a SQLite database");
+  if (new TextDecoder().decode(file.subarray(0, 15)) !== "SQLite format 3") throw new Error(t("This isn't a SQLite database"));
   const size = view.getUint16(16) === 1 ? 65536 : view.getUint16(16);
   const usable = size - file[20];
   const text = new TextDecoder(({ 2: "utf-16le", 3: "utf-16be" } as Record<number, string>)[view.getUint32(56)] ?? "utf-8");
@@ -195,7 +196,7 @@ export function readSqlite(file: Uint8Array, most = 50_000): Sheet[] {
     return [Number(BigInt.asIntN(64, (big << 8n) | BigInt(file[at + 8]))), at + 9];
   };
   const payload = (at: number, length: number): Uint8Array => {
-    if (length > file.length) throw new Error("This database is damaged");
+    if (length > file.length) throw new Error(t("This database is damaged"));
     const limit = usable - 35;
     if (length <= limit) return file.subarray(at, at + length);
     const least = Math.floor(((usable - 12) * 32) / 255) - 23;
@@ -204,7 +205,7 @@ export function readSqlite(file: Uint8Array, most = 50_000): Sheet[] {
     const out = new Uint8Array(length);
     out.set(file.subarray(at, at + have));
     for (let next = view.getUint32(at + have); have < length; ) {
-      if (!next) throw new Error("This database is damaged");
+      if (!next) throw new Error(t("This database is damaged"));
       const from = (next - 1) * size;
       const piece = file.subarray(from + 4, from + 4 + Math.min(usable - 4, length - have));
       out.set(piece, have);

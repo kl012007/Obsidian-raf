@@ -2,6 +2,7 @@ import { BookData, compact, htmlToText, httpsUrl, names } from "../book";
 import { postJson } from "../http";
 import type { Kind } from "../kinds";
 import type { Provider } from "./types";
+import { t } from "../words";
 
 interface Media {
   id: number;
@@ -25,7 +26,7 @@ const FIELDS =
 
 async function ask(query: string, variables: Record<string, unknown>): Promise<Media[]> {
   const { data, errors } = await postJson<{ data?: { Page?: { media?: Media[] } } | null; errors?: { message?: string }[] }>("https://graphql.anilist.co", { query, variables }, { Accept: "application/json" });
-  if (!data?.Page) throw new Error(errors?.[0]?.message ?? "Unexpected answer");
+  if (!data?.Page) throw new Error(errors?.[0]?.message ?? t("Unexpected answer"));
   return data.Page.media ?? [];
 }
 

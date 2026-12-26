@@ -1,9 +1,10 @@
-import { getLanguage, type TFile } from "obsidian";
+import { type TFile } from "obsidian";
 import { copiesOf, isBig, Kind, KIND, toKind } from "./kinds";
 import { creators, Library } from "./library";
 import { money } from "./purchase";
 import type { Props } from "./sync-core";
 import { reachOf } from "./track";
+import { locale, t } from "./words";
 
 type Shape = "book" | "comic" | "manga" | "dvd" | "bluray" | "uhd" | "cd" | "vinyl" | "tape";
 
@@ -55,20 +56,20 @@ export function itemOf(library: Library, file: TFile): Item {
   const kind = toKind(p.type) ?? "book";
   const pages = Number(p.pages) || 0;
   const total = reachOf(p)?.total ?? 0;
-  const many = (k: string, word: string) => (Number(p[k]) > 0 ? `${String(p[k])} ${word}${Number(p[k]) === 1 ? "" : "s"}` : null);
+  const many = (k: string, word: string) => (Number(p[k]) > 0 ? `${String(p[k])} ${t(Number(p[k]) === 1 ? word : `${word}s`)}` : null);
   const minutes = Number(p.minutes) || 0;
   const discs = Number(p.discs) || 0;
   const facts = [
-    p.series ? `${String(p.series)}${p.volume ? ` ${String(p.volume)}` : ""}` : p.volume ? `Volume ${String(p.volume)}` : null,
-    p[KIND[kind].maker], p.year, many("seasons", "season"), many("episodes", "episode"), many("volumes", "volume"), many("issues", "issue"), many("chapters", "chapter"), pages ? `${pages} pages` : null, minutes ? (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`) : null,
-    p.format, discs > 1 ? `${discs} discs` : null, p.edition, p.language,
+    p.series ? `${String(p.series)}${p.volume ? ` ${String(p.volume)}` : ""}` : p.volume ? t`Volume ${String(p.volume)}` : null,
+    p[KIND[kind].maker], p.year, many("seasons", "season"), many("episodes", "episode"), many("volumes", "volume"), many("issues", "issue"), many("chapters", "chapter"), pages ? t`${pages} pages` : null, minutes ? (minutes < 60 ? t`${minutes} min` : t`${Math.floor(minutes / 60)} h ${minutes % 60} min`) : null,
+    typeof p.format === "string" ? t(p.format) : p.format, discs > 1 ? t`${discs} discs` : null, p.edition, p.language,
   ];
   const look = { facts: facts.filter(Boolean).join(" · "), file, pages };
   if (library.inventory) {
     const { stock, sell } = library.goodsOf(p);
     return {
       ...lookOf(p, library.title(file), creators(p, kind).join(", "), library.coverSrc(file)), ...look, status: "", rating: 0, read: 0,
-      stock, ...(sell !== undefined ? { tag: money(sell, library.currency, getLanguage()) } : {}),
+      stock, ...(sell !== undefined ? { tag: money(sell, library.currency, locale()) } : {}),
     };
   }
   return {
@@ -101,8 +102,8 @@ export function draw(el: HTMLElement, l: Look & { read?: number }): HTMLElement 
   }
   const badge = { bluray: "Blu-ray", uhd: "4K Ultra HD" }[l.shape as string];
   if (badge) face.createDiv({ cls: "raf-badge", text: badge });
-  if (l.copies && l.copies > 1) face.createDiv({ cls: "raf-copies", text: `×${l.copies}`, attr: { "aria-label": `Duplicate: ${l.copies} copies` } });
-  if (l.stock !== undefined) face.createDiv({ cls: `raf-copies${l.stock < 1 ? " is-out" : ""}`, text: l.stock < 1 ? "Sold out" : String(l.stock), attr: { "aria-label": `${l.stock} in stock` } });
+  if (l.copies && l.copies > 1) face.createDiv({ cls: "raf-copies", text: `×${l.copies}`, attr: { "aria-label": t`Duplicate: ${l.copies} copies` } });
+  if (l.stock !== undefined) face.createDiv({ cls: `raf-copies${l.stock < 1 ? " is-out" : ""}`, text: l.stock < 1 ? t("Sold out") : String(l.stock), attr: { "aria-label": t`${l.stock} in stock` } });
   if (l.tag) face.createDiv({ cls: "raf-price", text: l.tag });
   if (l.read && l.read < 1) face.createDiv("raf-read").setCssProps({ "--raf-read": `${l.read * 100}%` });
   return face;

@@ -1,6 +1,7 @@
 import { BookData, compact, htmlToText, httpsUrl, names, yearOf } from "../book";
 import { getJson } from "../http";
 import type { Provider } from "./types";
+import { t } from "../words";
 
 interface Volume {
   id?: number;
@@ -19,7 +20,7 @@ const FIELDS = "id,name,start_year,publisher,count_of_issues,image,site_detail_u
 
 async function ask<T>(path: string, key: string): Promise<T> {
   const { results, status_code: code, error } = await getJson<{ results?: T; status_code?: number; error?: string }>({ url: `https://comicvine.gamespot.com/api/${path}&format=json&api_key=${encodeURIComponent(key)}` });
-  if (code !== 1 || !results) throw new Error(code === 100 ? "The key isn't right" : code === 107 ? "Too many requests, try again later" : (error ?? "Unexpected answer"));
+  if (code !== 1 || !results) throw new Error(code === 100 ? t("The key isn't right") : code === 107 ? t("Too many requests, try again later") : (error ?? t("Unexpected answer")));
   return results;
 }
 

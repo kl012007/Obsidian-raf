@@ -10,6 +10,7 @@ import { copiesOf, Kind, KIND, KINDS } from "./kinds";
 import type { Library } from "./library";
 import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
+import { small, t } from "./words";
 
 const MOST = 80;
 /** Shown in the line under the title already, or not worth showing. */
@@ -47,7 +48,7 @@ export class FindModal extends Modal {
     this.modalEl.addClass("raf-find");
     const { library } = this.plugin;
     this.library = library;
-    this.setTitle("Search your library");
+    this.setTitle(t("Search your library"));
     libraryPicker(this.contentEl, this.plugin, () => {
       const query = this.input.value;
       this.contentEl.empty();
@@ -61,7 +62,7 @@ export class FindModal extends Modal {
     this.docs = entries.map(toDoc);
     this.doubles = duplicates(entries);
 
-    this.input = this.contentEl.createEl("input", { type: "search", placeholder: "Title, name, ISBN, shelf…", cls: "raf-find-input" });
+    this.input = this.contentEl.createEl("input", { type: "search", placeholder: t("Title, name, ISBN, shelf…"), cls: "raf-find-input" });
     this.input.enterKeyHint = "search";
     this.pills = this.contentEl.createDiv("raf-pills");
     this.list = this.contentEl.createDiv("raf-search-list");
@@ -108,9 +109,9 @@ export class FindModal extends Modal {
         this.show();
       });
     };
-    pill("All", !this.kind && !this.only, () => ([this.kind, this.only] = [null, false]));
-    for (const k of KINDS) if (this.docs.some((d) => d.entry.kind === k)) pill(KIND[k].many, this.kind === k, () => (this.kind = this.kind === k ? null : k));
-    pill(`Duplicates ${this.doubles.length}`, this.only, () => (this.only = !this.only));
+    pill(t("All"), !this.kind && !this.only, () => ([this.kind, this.only] = [null, false]));
+    for (const k of KINDS) if (this.docs.some((d) => d.entry.kind === k)) pill(t(KIND[k].many), this.kind === k, () => (this.kind = this.kind === k ? null : k));
+    pill(t`Duplicates ${this.doubles.length}`, this.only, () => (this.only = !this.only));
   }
 
   private show(): void {
@@ -126,18 +127,18 @@ export class FindModal extends Modal {
         const { kind } = g.entries[0];
         const head = list.createDiv("raf-find-why");
         setIcon(head.createSpan(), "copy");
-        head.createSpan({ text: `${KIND[kind].one}: ${g.why.charAt(0).toLowerCase()}${g.why.slice(1).replace("iSBN", "ISBN")}` });
+        head.createSpan({ text: `${t(KIND[kind].one)}: ${/^ISBN/.test(g.why) ? g.why : small(g.why[0]) + g.why.slice(1)}` });
         for (const e of g.entries) this.row(e);
       }
-      if (!groups.length) list.createEl("p", { cls: "raf-empty", text: this.doubles.length ? "No duplicates like that." : "You have everything only once." });
+      if (!groups.length) list.createEl("p", { cls: "raf-empty", text: this.doubles.length ? t("No duplicates like that.") : t("You have everything only once.") });
     } else {
       for (const { doc, snippet } of found.slice(0, MOST)) this.row(doc.entry, snippet);
-      if (found.length > MOST) list.createEl("p", { cls: "raf-empty", text: `And ${found.length - MOST} more. Type more to find the right one.` });
-      if (!found.length) list.createEl("p", { cls: "raf-empty", text: query ? "You don't have that." : "Nothing in your library yet." });
+      if (found.length > MOST) list.createEl("p", { cls: "raf-empty", text: t`And ${found.length - MOST} more. Type more to find the right one.` });
+      if (!found.length) list.createEl("p", { cls: "raf-empty", text: query ? t("You don't have that.") : t("Nothing in your library yet.") });
     }
     this.mark(list.findAll(".raf-search-hit"), 0);
     if (query && !this.only) {
-      foot.createEl("button", { text: toCode(query) ? "Look it up online to add it" : `Search online for “${query.length > 24 ? `${query.slice(0, 24)}…` : query}”` }).addEventListener("click", () => {
+      foot.createEl("button", { text: toCode(query) ? t("Look it up online to add it") : t`Search online for “${query.length > 24 ? `${query.slice(0, 24)}…` : query}”` }).addEventListener("click", () => {
         this.close();
         if (this.kind) this.plugin.lastKind = this.kind;
         this.plugin.openSearch(query);
@@ -165,10 +166,10 @@ export class FindModal extends Modal {
     const tags = text.createDiv("raf-search-tags");
     const doubles = this.doubles.filter((d) => d.entries.includes(entry));
     const copies = copiesOf(entry.props);
-    if (copies > 1) tags.createSpan({ cls: "raf-tag is-double", text: `Duplicate: ${copies} copies` });
-    if (doubles.some((d) => d.entries.length > 1)) tags.createSpan({ cls: "raf-tag is-double", text: "Duplicate: in several notes" });
-    const goods = item.stock === undefined ? [] : [item.tag, `${item.stock} in stock`];
-    for (const t of [...goods, ...differences(entry.props), item.status, placeOf(entry.props), code]) if (t) tags.createSpan({ cls: "raf-tag", text: t });
+    if (copies > 1) tags.createSpan({ cls: "raf-tag is-double", text: t`Duplicate: ${copies} copies` });
+    if (doubles.some((d) => d.entries.length > 1)) tags.createSpan({ cls: "raf-tag is-double", text: t("Duplicate: in several notes") });
+    const goods = item.stock === undefined ? [] : [item.tag, t`${item.stock} in stock`];
+    for (const tag of [...goods, ...differences(entry.props), t(item.status), placeOf(entry.props), code]) if (tag) tags.createSpan({ cls: "raf-tag", text: tag });
     row.addEventListener("click", (e) => {
       this.close();
       void this.plugin.openBook(file, Keymap.isModEvent(e));
@@ -188,28 +189,28 @@ export class DuplicateModal extends Modal {
     const props = library.props(this.file) ?? {};
     const copies = copiesOf(props);
     this.modalEl.addClass("raf-find");
-    this.setTitle(this.plugin.libraries.length > 1 ? `Already in ${library.name}` : "You have this already");
+    this.setTitle(this.plugin.libraries.length > 1 ? t`Already in ${library.name}` : t("You have this already"));
     const row = this.contentEl.createDiv("raf-double");
     draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1, stock: undefined, tag: undefined });
     const text = row.createDiv("raf-search-text");
     text.createDiv({ cls: "raf-search-title", text: item.title });
     const { inventory } = library;
-    for (const t of [[item.by, item.facts].filter(Boolean).join(" · "), placeOf(props), inventory ? [item.tag, `${item.stock ?? 0} in stock`].filter(Boolean).join(" · ") : copies > 1 ? "" : "1 copy", ...differences(props)]) if (t) text.createDiv({ cls: "raf-search-meta", text: t });
+    for (const line of [[item.by, item.facts].filter(Boolean).join(" · "), placeOf(props), inventory ? [item.tag, t`${item.stock ?? 0} in stock`].filter(Boolean).join(" · ") : copies > 1 ? "" : t("1 copy"), ...differences(props)]) if (line) text.createDiv({ cls: "raf-search-meta", text: line });
     const tags: string[] = [];
-    if (!inventory) this.contentEl.createDiv({ cls: "raf-search-meta", text: "If this is another copy, what sets it apart?" });
-    const picker = inventory ? null : tagPicker(this.contentEl, tags, suggestTags(library.entries(), item.kind), "Tag for the new copy");
+    if (!inventory) this.contentEl.createDiv({ cls: "raf-search-meta", text: t("If this is another copy, what sets it apart?") });
+    const picker = inventory ? null : tagPicker(this.contentEl, tags, suggestTags(library.entries(), item.kind), t("Tag for the new copy"));
     const foot = new Setting(this.contentEl);
     foot.settingEl.addClass("raf-export-done");
     foot.addButton((b) =>
-      b.setButtonText(inventory ? "Add 1 to stock" : "Add another copy").onClick(async () => {
+      b.setButtonText(inventory ? t("Add 1 to stock") : t("Add another copy")).onClick(async () => {
         picker?.finish();
         this.close();
-        new Notice(`${item.title}: now ${await library.addCopy(this.file, 1, [], tags)} ${inventory ? "in stock" : "copies"}`);
+        new Notice(t`${item.title}: now ${await library.addCopy(this.file, 1, [], tags)} ${inventory ? t("in stock") : t("copies")}`);
         await this.plugin.openBook(this.file);
       })
     );
     foot.addButton((b) =>
-      b.setButtonText("Open it").setCta().onClick(() => {
+      b.setButtonText(t("Open it")).setCta().onClick(() => {
         this.close();
         void this.plugin.openBook(this.file);
       })

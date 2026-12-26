@@ -6,9 +6,10 @@ import { KIND, KINDS } from "./kinds";
 import type { BringResult } from "./library";
 import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
+import { small, t } from "./words";
 
 const KEEP = "keep:";
-const count = (n: number, one = "item", many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const count = (n: number): string => t`${n} item${n === 1 ? "" : "s"}`;
 
 /** Brings in a list from a file: another app's, a spreadsheet, a database, or notes from another vault. */
 export class ImportModal extends Modal {
@@ -27,7 +28,7 @@ export class ImportModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("raf-export");
-    this.setTitle("Import");
+    this.setTitle(t("Import"));
     this.start();
   }
 
@@ -41,8 +42,8 @@ export class ImportModal extends Modal {
   private start(): void {
     const el = this.contentEl;
     el.empty();
-    libraryPicker(el, this.plugin, () => {}, "Import into");
-    el.createEl("p", { text: "Bring in a list of books, movies or music. Nothing is changed until you have seen what is in it." });
+    libraryPicker(el, this.plugin, () => {}, t("Import into"));
+    el.createEl("p", { text: t("Bring in a list of books, movies or music. Nothing is changed until you have seen what is in it.") });
     const input = el.createEl("input", { type: "file" });
     input.hide();
     input.addEventListener("change", () => {
@@ -52,16 +53,16 @@ export class ImportModal extends Modal {
     });
     const button = el.createEl("button", { cls: "mod-cta raf-import-choose" });
     setIcon(button.createSpan(), "folder-open");
-    button.createSpan({ text: "Choose a file" });
+    button.createSpan({ text: t("Choose a file") });
     button.addEventListener("click", () => input.click());
-    el.createDiv({ cls: "raf-export-about", text: "Excel (.xlsx), CSV, SQLite, JSON, or a zip with notes. Files from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs and LibraryThing work as they are, and so does everything Raf exports, except web pages and Markdown tables." });
-    el.createDiv("raf-export-head").createSpan({ text: "Or paste a list" });
-    const paste = el.createEl("textarea", { cls: "raf-import-paste", placeholder: "One ISBN, barcode or title on each line, or cells copied from a spreadsheet" });
+    el.createDiv({ cls: "raf-export-about", text: t("Excel (.xlsx), CSV, SQLite, JSON, or a zip with notes. Files from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs and LibraryThing work as they are, and so does everything Raf exports, except web pages and Markdown tables.") });
+    el.createDiv("raf-export-head").createSpan({ text: t("Or paste a list") });
+    const paste = el.createEl("textarea", { cls: "raf-import-paste", placeholder: t("One ISBN, barcode or title on each line, or cells copied from a spreadsheet") });
     const foot = el.createDiv("raf-export-foot");
     foot.createDiv("raf-total");
-    foot.createEl("button", { text: "Next" }).addEventListener("click", () => {
-      if (paste.value.trim()) this.load("Pasted.txt", new TextEncoder().encode(paste.value));
-      else new Notice("Choose a file or paste a list first.");
+    foot.createEl("button", { text: t("Next") }).addEventListener("click", () => {
+      if (paste.value.trim()) this.load(t("Pasted.txt"), new TextEncoder().encode(paste.value));
+      else new Notice(t("Choose a file or paste a list first."));
     });
   }
 
@@ -69,12 +70,12 @@ export class ImportModal extends Modal {
     try {
       const known = columnsOf(this.plugin.library.entries()).filter((c) => c !== NOTE && c !== TEXT);
       this.opened = openFile(name, data, known);
-      if (!this.opened.sheets.length) throw new Error("There is nothing in this file that Raf can use.");
+      if (!this.opened.sheets.length) throw new Error(t("There is nothing in this file that Raf can use."));
       this.name = name;
       this.draw();
     } catch (e) {
       console.error("Raf: could not open", name, e);
-      new Notice((e as Error).message || "This file can't be read.");
+      new Notice((e as Error).message || t("This file can't be read."));
     }
   }
 
@@ -91,9 +92,9 @@ export class ImportModal extends Modal {
     const el = this.contentEl;
     const scroll = Math.max(this.modalEl.scrollTop, el.scrollTop);
     el.empty();
-    el.createEl("p", { text: opened.from ? `This is from ${opened.from}.` : this.name });
+    el.createEl("p", { text: opened.from ? t`This is from ${opened.from}.` : this.name });
 
-    libraryPicker(el, this.plugin, () => this.draw(), "Import into");
+    libraryPicker(el, this.plugin, () => this.draw(), t("Import into"));
     for (const sheet of opened.sheets) this.sheet(el, sheet, opened.sheets.length > 1);
 
     const { items, bad } = this.items();
@@ -102,22 +103,22 @@ export class ImportModal extends Modal {
     const codes = items.filter((i) => i.code).length;
     const twice = codes - new Set(items.map((i) => i.code).filter(Boolean)).size;
     if (here || twice) {
-      new Setting(el).setName(here ? `${count(here, "is", "are")} in your library already` : `${count(twice, "code is", "codes are")} in the file more than once`).setDesc("What you wrote in a note stays in every case.").addDropdown((d) =>
-        d.addOptions({ fill: "Fill in what's missing", update: "Let the file win", skip: "Leave them alone", copy: "Count another copy" }).setValue(this.how).onChange((v) => (this.how = v as Clash))
+      new Setting(el).setName(here ? t`${here} ${here === 1 ? "is" : "are"} in your library already` : t`${twice} ${twice === 1 ? "code is" : "codes are"} in the file more than once`).setDesc(t("What you wrote in a note stays in every case.")).addDropdown((d) =>
+        d.addOptions({ fill: t("Fill in what's missing"), update: t("Let the file win"), skip: t("Leave them alone"), copy: t("Count another copy") }).setValue(this.how).onChange((v) => (this.how = v as Clash))
       );
     }
     if (codes) {
       new Setting(el)
-        .setName("Look up covers and missing details")
-        .setDesc(`For the ${count(codes)} with an ISBN or barcode. The file's own details count first. This can take a few seconds for each.`)
+        .setName(t("Look up covers and missing details"))
+        .setDesc(t`For the ${count(codes)} with an ISBN or barcode. The file's own details count first. This can take a few seconds for each.`)
         .addToggle((t) => t.setValue(this.lookUp).onChange((v) => (this.lookUp = v)));
     }
-    if (bad) el.createEl("p", { cls: "raf-import-warning", text: `${count(bad, "ISBN was", "ISBNs were")} shortened by a spreadsheet, such as 9.78E+12, and can't be read. Those are imported by title only.` });
+    if (bad) el.createEl("p", { cls: "raf-import-warning", text: t`${bad} ${bad === 1 ? "ISBN was" : "ISBNs were"} shortened by a spreadsheet, such as 9.78E+12, and can't be read. Those are imported by title only.` });
 
     const foot = el.createDiv("raf-export-foot");
     foot.createDiv({ cls: "raf-total", text: count(items.length) });
-    foot.createEl("button", { text: "Back" }).addEventListener("click", () => this.start());
-    const go = foot.createEl("button", { cls: "mod-cta", text: "Import" });
+    foot.createEl("button", { text: t("Back") }).addEventListener("click", () => this.start());
+    const go = foot.createEl("button", { cls: "mod-cta", text: t("Import") });
     go.disabled = !items.length;
     go.addEventListener("click", () => void this.run(items));
     this.modalEl.scrollTop = el.scrollTop = scroll;
@@ -125,7 +126,7 @@ export class ImportModal extends Modal {
 
   private sheet(el: HTMLElement, sheet: ImportSheet, several: boolean): void {
     if (several) {
-      new Setting(el).setName(sheet.name || "Table").setDesc(count(sheet.rows.length, "row")).setClass("raf-import-sheet").addToggle((t) =>
+      new Setting(el).setName(sheet.name || t("Table")).setDesc(t`${sheet.rows.length} row${sheet.rows.length === 1 ? "" : "s"}`).setClass("raf-import-sheet").addToggle((t) =>
         t.setValue(sheet.on).onChange((v) => {
           sheet.on = v;
           this.draw();
@@ -137,7 +138,7 @@ export class ImportModal extends Modal {
     if (!sheet.fields.includes("type")) {
       const pills = el.createDiv("raf-pills");
       for (const k of KINDS) {
-        const b = pills.createEl("button", { cls: "raf-pill", type: "button", text: KIND[k].many, attr: { "aria-pressed": String(sheet.kind === k) } });
+        const b = pills.createEl("button", { cls: "raf-pill", type: "button", text: t(KIND[k].many), attr: { "aria-pressed": String(sheet.kind === k) } });
         b.addEventListener("click", () => {
           sheet.kind = k;
           this.draw();
@@ -148,24 +149,24 @@ export class ImportModal extends Modal {
     for (const { kind, props, code, picture } of items.slice(0, 3)) {
       const row = list.createDiv();
       row.createDiv({ text: String(props.title ?? code) });
-      const facts = [[props[KIND[kind].creator]].flat().join(", "), props.year, props.title ? code : "", props.status, props.rating ? `${String(props.rating)} of 5` : "", picture ? "with cover" : ""];
+      const facts = [[props[KIND[kind].creator]].flat().join(", "), props.year, props.title ? code : "", props.status, props.rating ? t`${String(props.rating)} of 5` : "", picture ? t("with cover") : ""];
       row.createDiv({ cls: "raf-export-about", text: facts.filter(Boolean).join(" · ") });
     }
-    if (items.length > 3) list.createDiv({ cls: "raf-export-about", text: `And ${items.length - 3} more` });
-    if (!items.length) list.createDiv({ cls: "raf-import-warning", text: "Choose which column has the title or the ISBN." });
+    if (items.length > 3) list.createDiv({ cls: "raf-export-about", text: t`And ${items.length - 3} more` });
+    if (!items.length) list.createDiv({ cls: "raf-import-warning", text: t("Choose which column has the title or the ISBN.") });
 
     const more = el.createEl("details", { cls: "raf-import-columns" });
     more.open = !items.length || this.unfolded.has(sheet);
     more.addEventListener("toggle", () => (more.open ? this.unfolded.add(sheet) : this.unfolded.delete(sheet)));
     const used = sheet.fields.filter(Boolean).length;
-    more.createEl("summary", { text: `Columns: ${used} of ${sheet.columns.length} used` });
+    more.createEl("summary", { text: t`Columns: ${used} of ${sheet.columns.length} used` });
     sheet.columns.forEach((name, i) => {
       const sample = sheet.rows.find((r) => r[i] !== null && r[i] !== undefined && r[i] !== "")?.[i];
       const own = sheet.fields[i].startsWith(KEEP) ? sheet.fields[i] : `${KEEP}${this.propName(name)}`;
       const row = new Setting(more).setName(name).addDropdown((d) => {
-        d.addOption("", "Leave out");
-        d.addOption(own, `Keep as “${columnLabel(own.slice(KEEP.length))}”`);
-        d.addOptions(TARGETS).setValue(sheet.fields[i]).onChange((v) => {
+        d.addOption("", t("Leave out"));
+        d.addOption(own, t`Keep as “${columnLabel(own.slice(KEEP.length))}”`);
+        d.addOptions(Object.fromEntries(Object.entries(TARGETS).map(([k, name]) => [k, t(name)]))).setValue(sheet.fields[i]).onChange((v) => {
           sheet.fields[i] = v;
           this.draw();
         });
@@ -189,13 +190,13 @@ export class ImportModal extends Modal {
     this.running = true;
     const el = this.contentEl;
     el.empty();
-    this.setTitle("Importing…");
+    this.setTitle(t("Importing…"));
     const bar = el.createEl("progress", { cls: "raf-import-bar" });
     bar.max = items.length;
     const line = el.createDiv({ cls: "raf-export-about" });
     const foot = el.createDiv("raf-export-foot");
     const total = foot.createDiv({ cls: "raf-total" });
-    foot.createEl("button", { text: "Stop" }).addEventListener("click", () => (this.stopped = true));
+    foot.createEl("button", { text: t("Stop") }).addEventListener("click", () => (this.stopped = true));
     this.stopped = false;
 
     const done: { item: Incoming; result: BringResult }[] = [];
@@ -217,7 +218,7 @@ export class ImportModal extends Modal {
           });
           done.push({ item, result });
           bar.value = done.length;
-          total.setText(`${done.length} of ${items.length}`);
+          total.setText(t`${done.length} of ${items.length}`);
           // Leaves the phone some time to draw.
           if (done.length % 10 === 0) await new Promise((r) => window.setTimeout(r, 0));
         }
@@ -233,43 +234,43 @@ export class ImportModal extends Modal {
     const added = of("added");
     const files = added.flatMap((d) => (d.result.file ? [d.result.file] : []));
     const lines = [
-      `Added ${added.length}`,
-      of("changed").length && `Completed ${of("changed").length} that you had already`,
-      of("same").length && `Left ${of("same").length} as they were`,
-      done.length < items.length && `Stopped before ${items.length - done.length} more`,
+      t`Added ${added.length}`,
+      of("changed").length && t`Completed ${of("changed").length} that you had already`,
+      of("same").length && t`Left ${of("same").length} as they were`,
+      done.length < items.length && t`Stopped before ${items.length - done.length} more`,
     ].filter(Boolean) as string[];
     // Closed while it was still going.
-    if (!this.contentEl.isConnected) return void new Notice(`Import: ${lines.join(", ").toLowerCase()}.`);
+    if (!this.contentEl.isConnected) return void new Notice(t`Import: ${small(lines.join(", "))}.`);
     const el = this.contentEl;
     el.empty();
-    this.setTitle("Imported");
+    this.setTitle(t("Imported"));
     for (const l of lines) el.createDiv({ text: l });
     const missing = [...of("missing"), ...of("failed")];
     if (missing.length) {
-      el.createDiv("raf-export-head").createSpan({ text: `${missing.length} didn't work` });
+      el.createDiv("raf-export-head").createSpan({ text: t`${missing.length} didn't work` });
       const list = el.createDiv("raf-export-rows raf-import-missing");
       for (const { item, result } of missing.slice(0, 200)) {
         const row = list.createDiv();
         row.createSpan({ text: result.title });
-        row.createSpan({ cls: "raf-export-about", text: result.state === "missing" ? "No source knows this one" : "Couldn't look it up" });
-        const b = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Add it yourself" } });
+        row.createSpan({ cls: "raf-export-about", text: result.state === "missing" ? t("No source knows this one") : t("Couldn't look it up") });
+        const b = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": t("Add it yourself") } });
         setIcon(b, "pencil");
         b.addEventListener("click", () => this.plugin.openForm({ source: "", kind: item.kind, title: String(item.props.title ?? "") || undefined, ...(item.kind === "book" ? { isbn: item.code ?? undefined } : { barcode: item.code ?? undefined }) }));
       }
     }
     const foot = el.createDiv("raf-export-foot");
     foot.createDiv("raf-total");
-    if (missing.length) foot.createEl("button", { text: "Try those again" }).addEventListener("click", () => {
+    if (missing.length) foot.createEl("button", { text: t("Try those again") }).addEventListener("click", () => {
       this.stopped = false;
-      this.setTitle("Importing…");
+      this.setTitle(t("Importing…"));
       void this.run(missing.map((m) => m.item));
     });
     if (files.length) {
-      const undo = foot.createEl("button", { text: "Undo" });
-      undo.setAttribute("aria-label", "Moves the added notes to the trash");
+      const undo = foot.createEl("button", { text: t("Undo") });
+      undo.setAttribute("aria-label", t("Moves the added notes to the trash"));
       undo.addEventListener("click", () => void this.undo(files, undo));
     }
-    foot.createEl("button", { cls: "mod-cta", text: "Open library" }).addEventListener("click", () => {
+    foot.createEl("button", { cls: "mod-cta", text: t("Open library") }).addEventListener("click", () => {
       this.close();
       void this.plugin.openLibrary();
     });
@@ -284,7 +285,7 @@ export class ImportModal extends Modal {
       await this.app.fileManager.trashFile(f);
       n++;
     }
-    new Notice(`Moved ${count(n, "note")} to the trash`);
+    new Notice(t`Moved ${n} note${n === 1 ? "" : "s"} to the trash`);
     this.close();
   }
 }

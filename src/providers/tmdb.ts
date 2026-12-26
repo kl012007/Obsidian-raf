@@ -1,7 +1,7 @@
-import { getLanguage } from "obsidian";
 import { BookData, compact, languageName, names, yearOf } from "../book";
 import { getJson } from "../http";
 import type { Provider } from "./types";
+import { locale } from "../words";
 
 interface Movie {
   id: number;
@@ -19,7 +19,7 @@ interface Movie {
 
 /** TMDB hands out a short key and a long token. Either works. */
 function get<T>(path: string, key: string, params: Record<string, string> = {}): Promise<T> {
-  const query = new URLSearchParams({ language: getLanguage() === "tr" ? "tr-TR" : "en-US", ...params });
+  const query = new URLSearchParams({ language: locale() === "tr" ? "tr-TR" : "en-US", ...params });
   const long = key.length > 40;
   if (!long) query.set("api_key", key);
   return getJson<T>({ url: `https://api.themoviedb.org/3/${path}?${query}`, headers: long ? { Authorization: `Bearer ${key}` } : {} });

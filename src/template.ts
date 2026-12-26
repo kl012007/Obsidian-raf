@@ -2,6 +2,7 @@ import { getFrontMatterInfo, parseYaml, stringifyYaml } from "obsidian";
 import type { BookData } from "./book";
 import { KIND, KINDS } from "./kinds";
 import type { Props } from "./sync-core";
+import { small, t } from "./words";
 
 /** Templates put in the Templates folder the first time. After that they belong to the user. */
 export const STARTER_TEMPLATES: Record<string, string> = {
@@ -98,6 +99,10 @@ finished:
 `,
 };
 
+/** With its headings in the user's language. */
+export const starter = (name: string): string =>
+  (STARTER_TEMPLATES[name] ?? STARTER_TEMPLATES.Book).replace(/^## (.+)$/gm, (_, heading: string) => `## ${t(heading)}`).replace("| Date | Page | Thoughts |", () => `| ${t("Date")} | ${t("Page")} | ${t("Thoughts")} |`);
+
 export const PLACEHOLDERS = [
   "title", "subtitle", "originalTitle", "authors", "directors", "creators", "artists", "translators", "cast", "publisher", "studio", "network", "label",
   "year", "series", "volume", "volumes", "issues", "chapters", "seasons", "episodes", "pages", "minutes", "tracks", "format", "discs", "edition", "isbn", "barcode", "language", "genres", "description", "cover", "url", "date",
@@ -126,7 +131,7 @@ export function itemProps(b: BookData, cover: string | undefined): Props {
   const kind = b.kind ?? "book";
   return {
     type: kind,
-    title: b.title ?? `Untitled ${KIND[kind].one.toLowerCase()}`,
+    title: b.title ?? t`Untitled ${small(t(KIND[kind].one))}`,
     subtitle: b.subtitle,
     originalTitle: b.originalTitle,
     [KIND[kind].creator]: b.authors,

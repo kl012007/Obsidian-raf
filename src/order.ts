@@ -1,4 +1,5 @@
 import type { Props } from "./sync-core";
+import { t } from "./words";
 
 /** The `type` of a note about a sale. It isn't one of the kinds: orders never stand on the shelf. */
 export const ORDER = "order";
@@ -86,7 +87,7 @@ export function settle(total: number, given: Partial<Record<Method, number>>): P
   for (const m of METHODS) if (given[m]) payments[m] = cents(given[m] as number);
   const over = cents(sum(METHODS.map((m) => payments[m] ?? 0)) - total);
   if (over <= 0) return { payments };
-  if (over > (payments.cash ?? 0)) throw new Error("That is more than the total. Only cash can be given back.");
+  if (over > (payments.cash ?? 0)) throw new Error(t("That is more than the total. Only cash can be given back."));
   payments.cash = cents((payments.cash ?? 0) - over);
   if (!payments.cash) delete payments.cash;
   return { payments, change: over };
