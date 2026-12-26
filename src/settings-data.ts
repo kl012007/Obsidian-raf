@@ -16,6 +16,8 @@ export interface RafSettings {
   downloadCovers: boolean;
   onlyBarcodes: boolean;
   keepScanning: boolean;
+  /** Whether scanning something that is there already counts another copy. Otherwise that is only said. */
+  countCopies: boolean;
   autoSync: boolean;
   syncDeletions: boolean;
   /** Experimental: an info window first, then the book, case or sleeve opens before its page does. */
@@ -35,6 +37,7 @@ const DEFAULTS: RafSettings = {
   downloadCovers: true,
   onlyBarcodes: true,
   keepScanning: false,
+  countCopies: false,
   autoSync: true,
   syncDeletions: false,
   opening: false,

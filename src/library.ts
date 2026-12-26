@@ -3,7 +3,7 @@ import { BookData, codeOf, compact, fold, toEan13, toIsbn13 } from "./book";
 import type { Entry } from "./export";
 import { request } from "./http";
 import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBook } from "./import";
-import { Kind, KIND, toKind } from "./kinds";
+import { copiesOf, Kind, KIND, toKind } from "./kinds";
 import { Label, labelProps } from "./labels";
 import { completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
 import type { RafSettings } from "./settings-data";
@@ -19,6 +19,8 @@ export interface BringResult {
 }
 export interface AddResult {
   state: AddState;
+  /** How many there are now, if this was counted as another copy. */
+  copies?: number;
   title?: string;
   file?: TFile;
   report?: SourceReport[];
@@ -158,10 +160,31 @@ export class Library {
    * Looks up an ISBN or barcode and adds what it is, with labels such as the column it stands in.
    * Something that is there already gets the labels too, so scanning is also how to move things.
    */
-  async addCode(code: string, template?: string, labels: Label[] = []): Promise<AddResult> {
+  async addCode(code: string, template?: string, labels: Label[] = [], another = this.settings().countCopies): Promise<AddResult> {
+    // Two scanners may read two copies while the first one is still looked up.
+    const second = this.adding.has(code);
     const result = await this.lookUp(code, template);
+    if (another && result.file && (second || result.state === "exists")) {
+      return { ...result, state: "exists", copies: await this.addCopy(result.file, 1, labels) };
+    }
     if (result.file) await this.label(result.file, labels).catch((e) => console.error("Raf: could not label", code, e));
     return result;
+  }
+
+  /** Counts another copy, or one less. Returns how many there are. */
+  async addCopy(file: TFile, by = 1, labels: Label[] = []): Promise<number> {
+    let n = 1;
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      n = Math.max(1, copiesOf(fm) + by);
+      if (n > 1) fm.copies = n;
+      else delete fm.copies;
+      // It may stand somewhere else than the first one, so both places are kept.
+      for (const [k, v] of Object.entries(labelProps(labels))) {
+        const have = [fm[k]].flat().filter((x) => x !== null && x !== undefined && x !== "");
+        if (!have.some((x) => String(x) === String(v))) fm[k] = have.length ? [...have, v] : v;
+      }
+    });
+    return n;
   }
 
   async label(file: TFile, labels: Label[]): Promise<void> {
@@ -253,6 +276,7 @@ export class Library {
   private async complete(file: TFile, item: Incoming, how: Clash): Promise<BringResult> {
     const title = this.title(file);
     if (how === "skip") return { state: "same", file, title };
+    if (how === "copy") return { state: "changed", file, title: `${title} (${await this.addCopy(file, copiesOf(item.props))} copies)` };
     const before = await this.app.vault.read(file);
     const picture = item.picture && (how === "update" || !splitNote(before).props.cover) ? await this.saveImage(item.picture.slice().buffer as ArrayBuffer, title) : undefined;
     await this.app.vault.process(file, (note) => {

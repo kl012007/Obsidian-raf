@@ -1,9 +1,9 @@
 import { MarkdownRenderChild, setIcon, TFile } from "obsidian";
 import { draw, itemOf } from "./item";
-import { KIND } from "./kinds";
+import { copiesOf, KIND } from "./kinds";
 import type RafPlugin from "./main";
 
-const PARTS = ["cover", "status", "progress", "rating"] as const;
+const PARTS = ["cover", "status", "progress", "rating", "copies"] as const;
 type PartName = (typeof PARTS)[number];
 
 /** The ```raf block at the top of a note: cover, details and controls that edit the note's properties. */
@@ -64,6 +64,19 @@ export class BookCard extends MarkdownRenderChild {
         // Tapping the current rating again clears it.
         b.addEventListener("click", () => this.set((fm) => (fm.rating = n === i.rating ? null : n)));
       }
+    }
+    if (this.show.includes("copies")) {
+      const n = copiesOf(p);
+      const row = main.createDiv("raf-card-copies");
+      const button = (icon: string, label: string, by: 1 | -1) => {
+        const b = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": label } });
+        setIcon(b, icon);
+        b.disabled = n + by < 1;
+        b.addEventListener("click", () => void library.addCopy(this.file, by));
+      };
+      button("minus", "One copy less", -1);
+      row.createSpan({ cls: n > 1 ? "raf-tag is-double" : "raf-card-facts", text: n > 1 ? `Duplicate: ${n} copies` : "1 copy" });
+      button("plus", "Add another copy", 1);
     }
   }
 

@@ -1,5 +1,6 @@
 import { Modal, Notice, Setting } from "obsidian";
 import { BookData, findIsbn, toCode, toIsbn13, withCode } from "./book";
+import { DuplicateModal } from "./find-modal";
 import { kindTabs } from "./form";
 import { Kind, KIND } from "./kinds";
 import { lookupCode, SearchHit, searchText, SourceReport } from "./lookup";
@@ -117,9 +118,12 @@ export class SearchModal extends Modal {
     this.contentEl.addClass("is-busy");
     el.addClass("is-loading");
     try {
-      const { state, file, title } = await work();
-      if (state === "exists") new Notice(`${title} is already on your shelf`);
+      const { state, file } = await work();
       this.close();
+      if (state === "exists" && file) {
+        if (this.code) this.plugin.sync.solve(this.code, file);
+        return new DuplicateModal(this.plugin, file).open();
+      }
       if (file) await this.plugin.added(file, this.code);
     } catch (e) {
       new Notice(`Couldn't add it: ${(e as Error).message}`);

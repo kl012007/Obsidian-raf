@@ -98,7 +98,8 @@ export class ShelfView extends BasesView {
       menu.showAtMouseEvent(e);
     });
     button("radio-tower", "Scan hub", () => void this.plugin.openHub());
-    button("search", "Add by name", () => this.plugin.openSearch());
+    button("search", "Search your library", () => this.plugin.openFind());
+    button("plus", "Add by name", () => this.plugin.openSearch());
     button("scan-barcode", "Scan a barcode", () => this.plugin.openScanner(), "raf-main");
   }
 
@@ -129,6 +130,7 @@ export class ShelfView extends BasesView {
           m.setTitle(s[0].toUpperCase() + s.slice(1)).setSection("raf").setChecked(i.status === s).onClick(() => void this.plugin.library.setStatus(i.file, s))
         );
       }
+      menu.addItem((m) => m.setTitle("Add another copy").setIcon("copy-plus").setSection("raf-edit").onClick(() => void this.plugin.library.addCopy(i.file)));
       menu.addItem((m) => m.setTitle("Edit details and cover").setIcon("pencil").setSection("raf-edit").onClick(() => this.plugin.openForm(i.file)));
       this.app.workspace.trigger("file-menu", menu, i.file, SHELF);
       menu.showAtMouseEvent(e);

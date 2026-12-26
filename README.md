@@ -7,6 +7,8 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 - **Barcode scanner** in Obsidian, for barcodes on a background of any colour. A switch ignores QR codes.
 - **A shelf** with books, DVD, Blu-ray and 4K cases, CDs, vinyl and cassettes. Special editions and albums with several discs come in a bigger case.
 - **Every item is a note**, made from a template that you can change. The shelf is a view for Obsidian's own Bases, so you can filter, sort and group it, or show it as a table.
+- **Search** what you have by title, name, ISBN, barcode, shelf or anything else you wrote, even with typing mistakes.
+- **Duplicates** are always marked. Count several copies of the same thing if you want to.
 - **Many sources at once.** You decide which one ranks higher.
 - **Your own covers and details** for things that no source knows.
 - **Import** from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs, LibraryThing, spreadsheets, databases and other vaults.
@@ -66,6 +68,16 @@ show: cover, status, progress, rating
 ```
 ````
 
+## Search and duplicates
+
+Tap the magnifier on the shelf, or use the command **Search your library**. It finds things while you type, by title, author, director, artist, ISBN, barcode, or anything in the note. Part of a number is enough, `simarik` finds *Şımarık*, and typing mistakes are forgiven.
+
+You can also be exact: `author:kemal`, `year:1950-1970`, `rating:4+`, `status:reading`, `shelf:B`, `"of dune"` for words in a row, and `-children` to leave something out.
+
+When you scan or add something that you have already, Raf says **Duplicate** and shows where it stands. Then you choose whether to open it or to count another copy. To count every scan by itself, change **When you scan something you have** in the settings. The number is shown on the cover and can be changed on the note's page. If the copies stand in different places, both are kept.
+
+**Show duplicates**, or the *Duplicates* button in the search, lists everything with several copies, and also different notes about the same ISBN, barcode, or title and author.
+
 ## Import
 
 Tap the button with two arrows on the shelf, or use the command **Import a list**. Then choose a file or paste a list of ISBNs, barcodes or titles.
@@ -74,7 +86,7 @@ Tap the button with two arrows on the shelf, or use the command **Import a list*
 - **Other apps:** the files that Goodreads, StoryGraph, Letterboxd (the whole zip), IMDb, Discogs and LibraryThing let you download work as they are, with your ratings, dates and reviews.
 - **Your own lists:** Raf recognises the names of columns in English and Turkish. You can change what each column becomes, or keep it as a property of its own.
 
-You see what is in the file before anything changes. Sources can add covers and missing details for everything with an ISBN or barcode. For what you have already, choose between filling in what's missing, letting the file win, and leaving it alone. What you wrote in a note always stays. **Undo** moves everything that was added to the trash.
+You see what is in the file before anything changes. Sources can add covers and missing details for everything with an ISBN or barcode. For what you have already, choose between filling in what's missing, letting the file win, leaving it alone, and counting another copy. What you wrote in a note always stays. **Undo** moves everything that was added to the trash.
 
 Old Excel files (`.xls`) have to be saved as `.xlsx` or `.csv` first.
 

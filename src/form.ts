@@ -1,4 +1,5 @@
 import { Modal, Notice, Platform, Setting, TFile } from "obsidian";
+import { DuplicateModal } from "./find-modal";
 import { BookData, httpsUrl, names, toCode, withCode } from "./book";
 import { shrink } from "./decode";
 import { draw, lookOf } from "./item";
@@ -178,7 +179,7 @@ export class FormModal extends Modal {
       const { state, title, file } = await library.add(book, undefined, this.picture ?? undefined);
       if (state === "exists") {
         if (code && file) this.plugin.sync.solve(code, file);
-        return void new Notice(`${title} is already on your shelf`);
+        return void (file ? new DuplicateModal(this.plugin, file).open() : new Notice(`${title} is already on your shelf`));
       }
       this.close();
       if (file) await this.plugin.added(file, code ?? undefined);

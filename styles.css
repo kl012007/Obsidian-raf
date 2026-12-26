@@ -16,7 +16,12 @@
   color: var(--text-faint);
   font-size: var(--font-ui-small);
 }
+@container (max-width: 480px) {
+  .raf-head { flex-wrap: wrap; justify-content: space-between; }
+  .raf-head .raf-total { width: 100%; }
+}
 .raf-head .clickable-icon {
+  flex: none;
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -886,6 +891,27 @@ body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .inline-title {
 @keyframes raf-spin { to { transform: rotate(360deg); } }
 .raf-hub-fix { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
 
+.raf-hub-scan button { flex: none; }
+
+/* Several copies of the same thing */
+.raf-copies {
+  position: absolute;
+  z-index: 2;
+  top: 5%;
+  right: 5%;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  font-family: var(--font-interface);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.raf-card-copies { display: flex; align-items: center; gap: 4px; margin-inline-start: -6px; }
+.raf-card-copies button:disabled { opacity: 0.35; }
+
 /* Search */
 .raf-search-form {
   display: flex;
@@ -949,6 +975,7 @@ body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .inline-title {
   color: var(--text-muted);
   font-size: 11px;
 }
+.raf-tag.is-double { background: rgba(var(--color-orange-rgb), 0.18); color: var(--text-normal); }
 .raf-tag.is-owned {
   background: var(--interactive-accent);
   color: var(--text-on-accent);
@@ -1085,3 +1112,14 @@ div.raf-search-hit.is-loading {
 .raf-import-bar { width: 100%; }
 .raf-import-missing > div { display: flex; align-items: center; gap: var(--size-4-2); min-height: 36px; }
 .raf-import-missing > div > :first-child { flex: 1; overflow-wrap: anywhere; }
+
+/* Searching what you have */
+.raf-find .raf-item { --raf-size: 72px; flex: none; margin: 0; pointer-events: none; }
+.modal input.raf-find-input { width: 100%; height: 40px; }
+.raf-find .raf-pills { margin-bottom: var(--size-4-3); }
+.modal button.raf-search-hit.is-active { background: var(--background-modifier-hover); }
+.raf-find-snippet { font-style: italic; }
+.raf-find-why { display: flex; align-items: center; gap: 6px; margin: var(--size-4-3) var(--size-4-2) 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+.raf-find-why svg { display: block; width: 14px; height: 14px; }
+.raf-double { display: flex; align-items: center; gap: var(--size-4-3); }
+.raf-double .raf-item { --raf-size: 96px; }

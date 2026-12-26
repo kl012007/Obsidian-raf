@@ -1,5 +1,5 @@
 import type { TFile } from "obsidian";
-import { isBig, Kind, KIND, toKind } from "./kinds";
+import { copiesOf, isBig, Kind, KIND, toKind } from "./kinds";
 import { creators, Library } from "./library";
 import type { Props } from "./sync-core";
 
@@ -14,6 +14,8 @@ export interface Look {
   shape: Shape;
   big: boolean;
   discs: number;
+  /** Said on its cover if there are several. */
+  copies?: number;
 }
 
 export interface Item extends Look {
@@ -54,7 +56,7 @@ export function itemOf(library: Library, file: TFile): Item {
   ];
   return {
     ...lookOf(p, library.title(file), creators(p, kind).join(", "), library.coverSrc(file)),
-    file, pages, facts: facts.filter(Boolean).join(" · "), status: String(p.status ?? ""), rating: Number(p.rating) || 0,
+    file, pages, copies: copiesOf(p), facts: facts.filter(Boolean).join(" · "), status: String(p.status ?? ""), rating: Number(p.rating) || 0,
     read: p.status === KIND[kind].done ? 1 : pages ? Math.min(1, (Number(p.progress) || 0) / pages) : 0,
   };
 }
@@ -82,6 +84,7 @@ export function draw(el: HTMLElement, l: Look & { read?: number }): HTMLElement 
   }
   const badge = { bluray: "Blu-ray", uhd: "4K Ultra HD" }[l.shape as string];
   if (badge) face.createDiv({ cls: "raf-badge", text: badge });
+  if (l.copies && l.copies > 1) face.createDiv({ cls: "raf-copies", text: `×${l.copies}`, attr: { "aria-label": `Duplicate: ${l.copies} copies` } });
   if (l.read && l.read < 1) face.createDiv("raf-read").setCssProps({ "--raf-read": `${l.read * 100}%` });
   return face;
 }

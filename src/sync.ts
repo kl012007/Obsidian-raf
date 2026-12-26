@@ -36,6 +36,8 @@ export interface Scan {
   labels: Labels["list"];
   title?: string;
   path?: string;
+  /** How many there are, if this scan counted another copy. */
+  copies?: number;
 }
 
 const VERSION = 1;
@@ -665,10 +667,10 @@ export class Sync extends Events {
   }
 
   /** Adds something that was scanned, here or on the chosen device. */
-  scan(code: string): Promise<ScanResult> {
+  scan(code: string, another?: true): Promise<ScanResult> {
     const { target } = this;
     const { list } = this.labelsOf(this.me);
-    if (!target?.id) return this.add(this.me, code, list);
+    if (!target?.id) return this.add(this.me, code, list, undefined, another);
     const { id: to, name } = target;
     return new Promise((resolve) => {
       const k = hash(`${this.me}${this.counter++}${code}${Date.now()}`);
@@ -678,21 +680,21 @@ export class Sync extends Events {
         this.asked.delete(k);
         resolve(r);
       };
-      const msg = { t: "scan", code, k, labels: { n: 0, list } };
+      const msg = { t: "scan", code, k, labels: { n: 0, list }, ...(another ? { another } : {}) };
       this.asked.set(k, { to, msg, done });
       this.send(target, msg); // sent again when it reconnects, if this one gets lost
     });
   }
 
   /** Looks something up, saves it with its labels, and keeps track of how that went. */
-  async add(by: string, code: string, list: Labels["list"], scan?: Scan): Promise<AddResult> {
+  async add(by: string, code: string, list: Labels["list"], scan?: Scan, another?: true): Promise<AddResult> {
     const entry: Scan = scan ?? { by, code, at: Date.now(), state: "busy", labels: list };
     if (scan) scan.state = "busy";
     else this.scans.unshift(entry);
     this.scans.splice(MAX_SCANS);
     this.trigger("change");
-    const r = await this.plugin.library.addCode(code, undefined, list);
-    Object.assign(entry, { state: r.state, title: r.title, path: r.file?.path });
+    const r = await this.plugin.library.addCode(code, undefined, list, another);
+    Object.assign(entry, { state: r.state, title: r.title, path: r.file?.path, copies: r.copies });
     this.trigger("change");
     return r;
   }
@@ -717,9 +719,9 @@ export class Sync extends Events {
     const key = `${by}|${m.k}`;
     let answer = this.answers.get(key);
     if (!answer) {
-      answer = this.add(by, code, readLabels(m.labels)?.list ?? []).then((r) => {
+      answer = this.add(by, code, readLabels(m.labels)?.list ?? [], undefined, m.another === true || undefined).then((r) => {
         this.announce(peer.name, code, r);
-        return { t: "scanned", k: m.k, state: r.state, title: r.title ?? null };
+        return { t: "scanned", k: m.k, state: r.state, title: r.title ?? null, ...(r.copies ? { copies: r.copies } : {}) };
       });
       this.answers.set(key, answer);
       if (this.answers.size > 200) this.answers.delete(this.answers.keys().next().value as string);
@@ -734,7 +736,7 @@ export class Sync extends Events {
     if (this.plugin.hubOpen) return; // shown there
     const what = r.title ?? code;
     if (r.state === "added") new Notice(`${name} added ${what}`);
-    else if (r.state === "exists") new Notice(`${what} is already on your shelf`);
+    else if (r.state === "exists") new Notice(r.copies ? `${what}: now ${r.copies} copies` : `Duplicate: ${what} is already on your shelf`);
     else {
       new Notice(`Scanned ${code}, but no source could name it.`);
       if (this.others().length < 2) this.plugin.openSearch("", code);
@@ -748,8 +750,9 @@ export class Sync extends Events {
     if (asked?.to !== peer.id) return;
     const title = typeof m.title === "string" ? m.title.slice(0, 300) : undefined;
     const list = readLabels(asked.msg.labels)?.list ?? [];
-    const message = { added: `Added on ${peer.name}`, exists: `Already on ${peer.name}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
-    asked.done({ state, title, message: [message, state === "added" || state === "exists" ? labelText(list) : ""].filter(Boolean).join(" · ") });
+    const copies = typeof m.copies === "number" && m.copies > 1 ? Math.floor(m.copies) : undefined;
+    const message = { added: `Added on ${peer.name}`, exists: copies ? `Duplicate: now ${copies} copies on ${peer.name}` : `Duplicate: already on ${peer.name}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
+    asked.done({ state, title, copies, message: [message, state === "added" || state === "exists" ? labelText(list) : ""].filter(Boolean).join(" · ") });
   }
 }
 

@@ -2,6 +2,7 @@ import { FuzzySuggestModal, Notice, PaneType, Plugin, TFile } from "obsidian";
 import { BookCard } from "./card";
 import { BookData, toIsbn13 } from "./book";
 import { ExportModal, SavedExportModal } from "./export-modal";
+import { FindModal } from "./find-modal";
 import { FormModal } from "./form";
 import { HUB, HubView } from "./hub";
 import { ImportModal } from "./import-modal";
@@ -49,6 +50,8 @@ export default class RafPlugin extends Plugin {
 
     this.addRibbonIcon("library", "Open your library", () => void this.openLibrary());
     this.addCommand({ id: "open", name: "Open library", callback: () => void this.openLibrary() });
+    this.addCommand({ id: "find", name: "Search your library", callback: () => this.openFind() });
+    this.addCommand({ id: "duplicates", name: "Show duplicates", callback: () => this.openFind(true) });
     this.addCommand({ id: "scan", name: "Scan a barcode", callback: () => this.openScanner() });
     this.addCommand({ id: "add", name: "Add a book, movie or album", callback: () => this.openSearch() });
     this.addCommand({ id: "add-by-hand", name: "Add something yourself", callback: () => this.openForm({ source: "", kind: this.lastKind }) });
@@ -163,6 +166,10 @@ export default class RafPlugin extends Plugin {
     this.scanner?.close();
     this.scanner = new ScanModal(this);
     this.scanner.open();
+  }
+
+  openFind(duplicates = false): void {
+    new FindModal(this, duplicates).open();
   }
 
   /** `code` is a scanned one that no source knew. */

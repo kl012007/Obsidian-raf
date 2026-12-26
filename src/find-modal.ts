@@ -1,0 +1,199 @@
+import { Keymap, Modal, Notice, setIcon, Setting, TFile } from "obsidian";
+import { fold, toCode } from "./book";
+import type { Entry } from "./export";
+import { Doc, Duplicate, duplicates, find, toDoc } from "./find";
+import { draw, itemOf } from "./item";
+import { copiesOf, Kind, KIND, KINDS } from "./kinds";
+import type RafPlugin from "./main";
+
+const MOST = 80;
+/** Shown in the line under the title already, or not worth showing. */
+const PLAIN = new Set([
+  "type", "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label", "year", "pages", "minutes", "format", "discs", "edition", "big",
+  "isbn", "barcode", "bookId", "language", "genres", "cover", "url", "added", "status", "rating", "progress", "started", "finished", "copies", "shelves", "series", "tags", "aliases", "cssclasses",
+]);
+
+/** Where something stands, or whatever else the user wrote on it. */
+export const placeOf = (props: Record<string, unknown>): string =>
+  Object.entries(props).filter(([k, v]) => !PLAIN.has(k) && [v].flat().every((x) => (typeof x === "string" && x) || typeof x === "number") && String(v) && String(v).length < 30)
+    .slice(0, 4).map(([k, v]) => `${k} ${[v].flat().join(" and ")}`).join(" · ");
+
+/** Searches everything you have, while you type. */
+export class FindModal extends Modal {
+  private docs: Doc[] = [];
+  private doubles: Duplicate[] = [];
+  private kind: Kind | null = null;
+  private only: boolean;
+  private input!: HTMLInputElement;
+  private pills!: HTMLElement;
+  private list!: HTMLElement;
+  private foot!: HTMLElement;
+  private active = 0;
+
+  /** `only` starts with just the duplicates. */
+  constructor(private plugin: RafPlugin, only = false) {
+    super(plugin.app);
+    this.only = only;
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("raf-find");
+    this.setTitle("Search your library");
+    const { library } = this.plugin;
+    const entries = library.entries();
+    this.docs = entries.map(toDoc);
+    this.doubles = duplicates(entries);
+
+    this.input = this.contentEl.createEl("input", { type: "search", placeholder: "Title, name, ISBN, shelf…", cls: "raf-find-input" });
+    this.input.enterKeyHint = "search";
+    this.pills = this.contentEl.createDiv("raf-pills");
+    this.list = this.contentEl.createDiv("raf-search-list");
+    this.foot = this.contentEl.createDiv("raf-search-foot");
+    this.input.addEventListener("input", () => this.show());
+    this.input.addEventListener("keydown", (e) => {
+      const rows = this.list.findAll(".raf-search-hit");
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        this.mark(rows, this.active + (e.key === "ArrowDown" ? 1 : -1));
+      } else if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        if (Keymap.isModEvent(e)) rows[this.active]?.dispatchEvent(new MouseEvent("click", { ctrlKey: true, metaKey: true }));
+        else rows[this.active]?.click();
+      }
+    });
+    this.drawPills();
+    this.show();
+    this.input.focus();
+    // What is written in the notes comes a moment later.
+    void (async () => {
+      for (const [n, doc] of this.docs.entries()) {
+        const { text } = await library.textOf(doc.entry.path);
+        doc.entry.text = text;
+        doc.text = fold(text);
+        if (n % 200 === 199) await new Promise((r) => window.setTimeout(r, 0));
+        if (!this.contentEl.isConnected) return;
+      }
+      if (this.input.value.trim()) this.show();
+    })();
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+
+  private drawPills(): void {
+    this.pills.empty();
+    const pill = (text: string, on: boolean, press: () => void) => {
+      const b = this.pills.createEl("button", { cls: "raf-pill", type: "button", text, attr: { "aria-pressed": String(on) } });
+      b.addEventListener("click", () => {
+        press();
+        this.drawPills();
+        this.show();
+      });
+    };
+    pill("All", !this.kind && !this.only, () => ([this.kind, this.only] = [null, false]));
+    for (const k of KINDS) if (this.docs.some((d) => d.entry.kind === k)) pill(KIND[k].many, this.kind === k, () => (this.kind = this.kind === k ? null : k));
+    pill(`Duplicates ${this.doubles.length}`, this.only, () => (this.only = !this.only));
+  }
+
+  private show(): void {
+    const query = this.input.value.trim();
+    const { list, foot } = this;
+    list.empty();
+    foot.empty();
+    const found = find(this.kind ? this.docs.filter((d) => d.entry.kind === this.kind) : this.docs, query);
+    if (this.only) {
+      const fits = new Set(found.map((m) => m.doc.entry));
+      const groups = this.doubles.filter((g) => g.entries.some((e) => fits.has(e)));
+      for (const g of groups.slice(0, MOST)) {
+        const { kind } = g.entries[0];
+        const head = list.createDiv("raf-find-why");
+        setIcon(head.createSpan(), "copy");
+        head.createSpan({ text: `${KIND[kind].one}: ${g.why.charAt(0).toLowerCase()}${g.why.slice(1).replace("iSBN", "ISBN")}` });
+        for (const e of g.entries) this.row(e);
+      }
+      if (!groups.length) list.createEl("p", { cls: "raf-empty", text: this.doubles.length ? "No duplicates like that." : "You have everything only once." });
+    } else {
+      for (const { doc, snippet } of found.slice(0, MOST)) this.row(doc.entry, snippet);
+      if (found.length > MOST) list.createEl("p", { cls: "raf-empty", text: `And ${found.length - MOST} more. Type more to find the right one.` });
+      if (!found.length) list.createEl("p", { cls: "raf-empty", text: query ? "You don't have that." : "Nothing in your library yet." });
+    }
+    this.mark(list.findAll(".raf-search-hit"), 0);
+    if (query && !this.only) {
+      foot.createEl("button", { text: toCode(query) ? "Look it up online to add it" : `Search online for “${query.length > 24 ? `${query.slice(0, 24)}…` : query}”` }).addEventListener("click", () => {
+        this.close();
+        if (this.kind) this.plugin.lastKind = this.kind;
+        this.plugin.openSearch(query);
+      });
+    }
+  }
+
+  private mark(rows: HTMLElement[], n: number): void {
+    this.active = Math.max(0, Math.min(rows.length - 1, n));
+    rows.forEach((r, i) => r.toggleClass("is-active", i === this.active));
+    if (n) rows[this.active]?.scrollIntoView({ block: "nearest" });
+  }
+
+  private row(entry: Entry, snippet?: string): void {
+    const file = this.app.vault.getFileByPath(entry.path);
+    if (!file) return;
+    const item = itemOf(this.plugin.library, file);
+    const row = this.list.createEl("button", { cls: "raf-search-hit" });
+    draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1 });
+    const text = row.createDiv("raf-search-text");
+    text.createDiv({ cls: "raf-search-title", text: item.title });
+    const code = toCode(entry.props.isbn) ?? toCode(entry.props.barcode);
+    text.createDiv({ cls: "raf-search-meta", text: [item.by, item.facts].filter(Boolean).join(" · ") });
+    if (snippet) text.createDiv({ cls: "raf-search-meta raf-find-snippet", text: snippet });
+    const tags = text.createDiv("raf-search-tags");
+    const doubles = this.doubles.filter((d) => d.entries.includes(entry));
+    const copies = copiesOf(entry.props);
+    if (copies > 1) tags.createSpan({ cls: "raf-tag is-double", text: `Duplicate: ${copies} copies` });
+    if (doubles.some((d) => d.entries.length > 1)) tags.createSpan({ cls: "raf-tag is-double", text: "Duplicate: in several notes" });
+    for (const t of [item.status, placeOf(entry.props), code]) if (t) tags.createSpan({ cls: "raf-tag", text: t });
+    row.addEventListener("click", (e) => {
+      this.close();
+      void this.plugin.openBook(file, Keymap.isModEvent(e));
+    });
+  }
+}
+
+/** Says that something is there already, and lets the user decide whether this is a second copy. */
+export class DuplicateModal extends Modal {
+  constructor(private plugin: RafPlugin, private file: TFile) {
+    super(plugin.app);
+  }
+
+  onOpen(): void {
+    const { library } = this.plugin;
+    const item = itemOf(library, this.file);
+    const props = library.props(this.file) ?? {};
+    const copies = copiesOf(props);
+    this.modalEl.addClass("raf-find");
+    this.setTitle("You have this already");
+    const row = this.contentEl.createDiv("raf-double");
+    draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1 });
+    const text = row.createDiv("raf-search-text");
+    text.createDiv({ cls: "raf-search-title", text: item.title });
+    for (const t of [[item.by, item.facts].filter(Boolean).join(" · "), placeOf(props), copies > 1 ? "" : "1 copy"]) if (t) text.createDiv({ cls: "raf-search-meta", text: t });
+    const foot = new Setting(this.contentEl);
+    foot.settingEl.addClass("raf-export-done");
+    foot.addButton((b) =>
+      b.setButtonText("Add another copy").onClick(async () => {
+        this.close();
+        new Notice(`${item.title}: now ${await library.addCopy(this.file)} copies`);
+        await this.plugin.openBook(this.file);
+      })
+    );
+    foot.addButton((b) =>
+      b.setButtonText("Open it").setCta().onClick(() => {
+        this.close();
+        void this.plugin.openBook(this.file);
+      })
+    );
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}

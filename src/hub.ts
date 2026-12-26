@@ -8,7 +8,7 @@ import { SHARED, type Scan } from "./sync";
 export const HUB = "raf-hub";
 
 const ICON: Record<Scan["state"], string> = { busy: "loader", added: "check", exists: "copy-check", missing: "circle-help", failed: "triangle-alert" };
-const WORD: Record<Scan["state"], string> = { busy: "Looking it up…", added: "Added", exists: "Was here already", missing: "No source knows it", failed: "Couldn't look it up" };
+const WORD: Record<Scan["state"], string> = { busy: "Looking it up…", added: "Added", exists: "Duplicate: was here already", missing: "No source knows it", failed: "Couldn't look it up" };
 
 /** Live overview of every scanner: what each one scanned last, what it writes on it, and what went wrong. */
 export class HubView extends ItemView {
@@ -169,12 +169,23 @@ export class HubView extends ItemView {
     setIcon(row.createSpan("raf-hub-icon"), ICON[s.state]);
     const text = row.createDiv("raf-hub-scan-text");
     text.createDiv({ cls: "raf-hub-scan-title", text: s.title ?? s.code });
-    text.createDiv({ cls: "raf-hub-hint", text: [WORD[s.state], labelText(s.labels)].filter(Boolean).join(" · ") });
+    text.createDiv({ cls: "raf-hub-hint", text: [s.copies ? `Duplicate: now ${s.copies} copies` : WORD[s.state], labelText(s.labels)].filter(Boolean).join(" · ") });
     row.createSpan({ cls: "raf-hub-hint", text: new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
     const file = s.path ? this.app.vault.getFileByPath(s.path) : null;
     if (file) {
       row.addClass("is-link");
       row.addEventListener("click", () => void this.plugin.openBook(file, "tab"));
+      if (s.state === "exists" && !s.copies) {
+        const more = row.createEl("button", { text: "Add copy", attr: { "aria-label": "Count this as another copy" } });
+        more.addEventListener("click", (e) => {
+          e.stopPropagation();
+          more.disabled = true;
+          void this.plugin.library.addCopy(file, 1, s.labels).then((n) => {
+            s.copies = n;
+            this.plugin.sync.trigger("change");
+          });
+        });
+      }
     }
     return row;
   }

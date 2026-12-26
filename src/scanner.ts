@@ -3,11 +3,12 @@ import { findIsbn, toCode, toEan13, toIsbn13, withCode } from "./book";
 import { decodePhoto, grab, LiveReader } from "./decode";
 import { LabelEditor } from "./label-editor";
 import type RafPlugin from "./main";
+import { DuplicateModal } from "./find-modal";
 import type { AddResult } from "./library";
 
 const STATE_TEXT: Record<AddResult["state"], string> = {
   added: "Added",
-  exists: "Already on your shelf",
+  exists: "Duplicate: already on your shelf",
   missing: "No source knows this one",
   failed: "Couldn't look it up",
 };
@@ -173,7 +174,7 @@ export class ScanModal extends Modal {
     else this.say("There is no ISBN or barcode number in that code.");
   }
 
-  private async found(code: string): Promise<void> {
+  private async found(code: string, another?: true): Promise<void> {
     if (this.done) return;
     navigator.vibrate?.(40);
     this.frame.addClass("is-hit");
@@ -186,10 +187,10 @@ export class ScanModal extends Modal {
     this.results.prepend(row);
     const title = row.createDiv({ cls: "raf-scan-title", text: code });
     const state = row.createDiv({ cls: "raf-scan-state", text: target ? `Sent to ${target.name}…` : "Looking it up…" });
-    const result = await this.plugin.sync.scan(code);
+    const result = await this.plugin.sync.scan(code, another);
     row.removeClass("is-busy");
     row.addClass(`is-${result.state}`);
-    const said = result.message ?? STATE_TEXT[result.state];
+    const said = result.message ?? (result.copies ? `Duplicate: now ${result.copies} copies` : STATE_TEXT[result.state]);
     title.setText(result.title ?? code);
     state.setText(said);
     if (this.done && !result.file) new Notice(`${result.title ?? code}: ${said}`);
@@ -202,8 +203,20 @@ export class ScanModal extends Modal {
       });
       if (!keep && !this.done) {
         this.close();
+        if (result.state === "exists" && !result.copies) return new DuplicateModal(this.plugin, file).open();
+        if (result.copies) new Notice(`${result.title ?? code}: now ${result.copies} copies`);
         void this.plugin.openBook(file);
       }
+    }
+    if (result.state === "exists") {
+      const more = row.createEl("button", { text: result.copies ? "Not another copy" : "Add another copy" });
+      if (result.copies && !file) more.remove();
+      more.addEventListener("click", (e) => {
+        e.stopPropagation();
+        more.remove();
+        if (!result.copies) return void this.found(code, true);
+        if (file) void this.plugin.library.addCopy(file, -1).then((n) => state.setText(n > 1 ? `Duplicate: ${n} copies` : "1 copy"));
+      });
     } else if (result.state === "missing") {
       const search = row.createEl("button", { text: "Search by name" });
       search.addEventListener("click", () => {

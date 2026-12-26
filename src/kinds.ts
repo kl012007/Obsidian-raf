@@ -95,3 +95,6 @@ export function isBig(p: { type?: unknown; big?: unknown; discs?: unknown; editi
   if (p.type === "music") return p.format !== "Vinyl" && (discs >= 2 || BIG.test(String(p.edition ?? "")));
   return false;
 }
+
+/** How many of it there are. Nothing is written for the usual one. */
+export const copiesOf = (props: Record<string, unknown>): number => Math.max(1, Math.floor(Number(props.copies)) || 1);

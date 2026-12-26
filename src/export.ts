@@ -150,7 +150,7 @@ const number = (s: string): number => (s.trim() ? Number(s.trim().replace(",", "
 
 const ORDER = [
   NOTE, "type", "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label", "year", "pages", "minutes",
-  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "status", "rating", "progress", "started", "finished", "added", "cover", "url",
+  "format", "discs", "edition", "isbn", "barcode", "language", "genres", "status", "rating", "progress", "started", "finished", "added", "copies", "cover", "url",
 ];
 
 /** Every property that is used by at least one of them, in a sensible order. */

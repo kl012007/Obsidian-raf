@@ -48,7 +48,7 @@ export const TARGETS: Record<string, string> = {
   title: "Title", subtitle: "Subtitle", originalTitle: "Original title", creator: "Author, director or artist", moreCreators: "More authors", translators: "Translator", cast: "Cast",
   maker: "Publisher, studio or label", year: "Year", pages: "Pages", minutes: "Minutes", format: "Format", discs: "Discs", edition: "Edition", code: "ISBN or barcode", language: "Language",
   genres: "Genres", type: "Type", status: "Status", shelves: "Shelves or tags", rating: "Rating", progress: "Progress", started: "Started", finished: "Finished", added: "Added",
-  description: "Description", review: "Review", notes: "Notes", body: "Text of the note", cover: "Cover", url: "Link", big: "Bigger case", bookId: "Raf ID",
+  description: "Description", review: "Review", notes: "Notes", body: "Text of the note", cover: "Cover", url: "Link", big: "Bigger case", copies: "Copies", bookId: "Raf ID",
 };
 
 /** Names of columns, in English and Turkish, without accents and signs. */
@@ -86,6 +86,7 @@ const NAMES: Record<string, string> = Object.fromEntries(
     cover: "cover|cover url|cover image|coverimage|image|image url|poster|thumbnail|kapak|kapak resmi",
     url: "url|link|letterboxd uri|baglanti",
     big: "big|bigger case",
+    copies: "copies|owned copies|number of copies|quantity|qty|count|adet|kopya|kopya sayisi",
     bookId: "raf id|bookid",
   }).flatMap(([field, list]) => list.split("|").map((name) => [name, field]))
 );
@@ -102,7 +103,7 @@ const APPS: { name: string; signs: string[]; kind: Kind; fields?: Record<string,
 ];
 
 /** What other apps write that says nothing about the user or the thing itself. */
-const NOISE = /^(average rating|book id|id|release id|work id|const|num votes|imdb rating|author l f|bookshelves with positions|read count|times read|owned copies|spoiler|position|note|note name|rewatch|title type|content warnings?.*|moods|pace|character .*|strong .*|loveable .*|diverse .*|flawed .*)$/;
+const NOISE = /^(average rating|book id|id|release id|work id|const|num votes|imdb rating|author l f|bookshelves with positions|read count|times read|spoiler|position|note|note name|rewatch|title type|content warnings?.*|moods|pace|character .*|strong .*|loveable .*|diverse .*|flawed .*)$/;
 
 // Opening a file
 
@@ -370,6 +371,7 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     put("genres", list("genres"));
     put("url", text("url")?.match(/^https?:\/\/\S+$/)?.[0]);
     if (get("big") === true || /^(true|yes|1|evet)$/i.test(text("big") ?? "")) props.big = true;
+    if ((number("copies") ?? 1) > 1) put("copies", number("copies"));
     put("bookId", text("bookId"));
 
     put("rating", rating(get("rating")));
@@ -458,7 +460,7 @@ export const bodyFor = (item: Incoming, made: string): string => {
   return putUnder(putUnder(body, "Review", item.review), "Notes", item.notes);
 };
 
-export type Clash = "fill" | "update" | "skip";
+export type Clash = "fill" | "update" | "skip" | "copy";
 
 /** What changes on something that is there already. What was written in the note always stays. */
 export function changesFor(have: Props, item: Incoming, how: Clash): Props {

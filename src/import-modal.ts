@@ -97,9 +97,10 @@ export class ImportModal extends Modal {
     const { library } = this.plugin;
     const here = items.filter((i) => library.findIncoming(i)).length;
     const codes = items.filter((i) => i.code).length;
-    if (here) {
-      new Setting(el).setName(`${count(here, "is", "are")} in your library already`).setDesc("What you wrote in a note stays in every case.").addDropdown((d) =>
-        d.addOptions({ fill: "Fill in what's missing", update: "Let the file win", skip: "Leave them alone" }).setValue(this.how).onChange((v) => (this.how = v as Clash))
+    const twice = codes - new Set(items.map((i) => i.code).filter(Boolean)).size;
+    if (here || twice) {
+      new Setting(el).setName(here ? `${count(here, "is", "are")} in your library already` : `${count(twice, "code is", "codes are")} in the file more than once`).setDesc("What you wrote in a note stays in every case.").addDropdown((d) =>
+        d.addOptions({ fill: "Fill in what's missing", update: "Let the file win", skip: "Leave them alone", copy: "Count another copy" }).setValue(this.how).onChange((v) => (this.how = v as Clash))
       );
     }
     if (codes) {
@@ -205,7 +206,7 @@ export class ImportModal extends Modal {
         for (const [n, item] of group.entries()) {
           if (this.stopped) break;
           line.setText(String(item.props.title ?? item.code));
-          const result = await this.plugin.library.bring(item, n ? "fill" : this.how, this.lookUp).catch((e): BringResult => {
+          const result = await this.plugin.library.bring(item, n && !(this.how === "copy" && this.opened?.from !== "Letterboxd") ? "fill" : this.how, this.lookUp).catch((e): BringResult => {
             console.error("Raf: could not import", item.props.title ?? item.code, e);
             return { state: "failed", title: String(item.props.title ?? item.code) };
           });

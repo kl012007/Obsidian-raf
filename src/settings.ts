@@ -90,6 +90,12 @@ export class RafSettingTab extends PluginSettingTab {
     new Setting(el).setName("Scanner").setHeading();
     toggle("Only barcodes", "Ignore QR codes. Turn this off to also read an ISBN from a QR code.", "onlyBarcodes");
     toggle("Keep scanning", "Stay open after each scan, to add a whole pile.", "keepScanning");
+    new Setting(el)
+      .setName("When you scan something you have")
+      .setDesc("It is always marked as a duplicate. Counting suits shelves with several copies of the same thing.")
+      .addDropdown((d) =>
+        d.addOptions({ tell: "Tell me and let me choose", count: "Count another copy" }).setValue(s.countCopies ? "count" : "tell").onChange((v) => void plugin.save({ countCopies: v === "count" }))
+      );
 
     new Setting(el).setName("Other devices").setHeading();
     new Setting(el)
