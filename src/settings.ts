@@ -84,6 +84,7 @@ export class RafSettingTab extends PluginSettingTab {
       );
     el.createEl("p", { cls: "setting-item-description", text: `You can use ${PLACEHOLDERS.map((p) => `{{${p}}}`).join(" ")}.` });
     toggle("Choose a template for each book", "Shows the choice when you add a book by name. You can change a book's template later with a command.", "chooseTemplate");
+    toggle("Hide properties when reading", "The book card shows them already. They still appear while editing.", "tidyPages");
     toggle("Save covers in the vault", "Covers then work offline and sync to your other device. Otherwise they load from the web.", "downloadCovers");
 
     new Setting(el).setName("Scanner").setHeading();

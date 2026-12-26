@@ -9,6 +9,8 @@ export interface RafSettings {
   /** Name of the template new books get. */
   template: string;
   chooseTemplate: boolean;
+  /** Hides the properties in reading view, where the book card shows them. */
+  tidyPages: boolean;
   downloadCovers: boolean;
   onlyBarcodes: boolean;
   keepScanning: boolean;
@@ -23,6 +25,7 @@ const DEFAULTS: RafSettings = {
   keys: {},
   template: "Book",
   chooseTemplate: false,
+  tidyPages: true,
   downloadCovers: true,
   onlyBarcodes: true,
   keepScanning: false,

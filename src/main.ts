@@ -46,6 +46,8 @@ export default class RafPlugin extends Plugin {
     this.addBookCommand("template", "Add a template to this book", (file) =>
       new TemplateModal(this, (name) => void this.library.useTemplate(file, name)).open()
     );
+    this.tidy();
+    this.register(() => document.body.removeClass("raf-tidy-pages"));
     this.addSettingTab(new RafSettingTab(this.app, this));
 
     this.app.workspace.onLayoutReady(() => {
@@ -76,7 +78,12 @@ export default class RafPlugin extends Plugin {
   async save(change: Partial<RafSettings>): Promise<void> {
     Object.assign(this.settings, change);
     if (change.folder) this.library.changed();
+    this.tidy();
     await this.saveData(this.settings);
+  }
+
+  private tidy(): void {
+    document.body.toggleClass("raf-tidy-pages", this.settings.tidyPages);
   }
 
   keyFor(id: string): string {

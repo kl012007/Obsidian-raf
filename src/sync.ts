@@ -2,7 +2,7 @@ import { App, arrayBufferToBase64, base64ToArrayBuffer, Notice, TFile } from "ob
 import { toIsbn13 } from "./book";
 import { AddResult, AddState, bookId, coverName, imageType } from "./library";
 import type RafPlugin from "./main";
-import { hash, Index, Joiner, merge, parseRecord, plan, same, stampOf, Stamp, Tombstones, toParts } from "./sync-core";
+import { baseOf, Bases, baseTag, BookRecord, has, hash, Index, Joiner, merge, parseRecord, plan, same, Side, stampOf, Stamp, Tombstones, toParts } from "./sync-core";
 
 /** The part of LAN Link's API that is used here. See github.com/kl012007/obsidian-lan-link */
 interface LanLinkApi {
@@ -34,7 +34,7 @@ export class Sync {
   private me: string;
   private peerId: string | null = null;
   /** What each book looked like when this device and another last agreed on it, per device. */
-  private bases: Record<string, Index>;
+  private bases: Record<string, Bases>;
   private dead: Tombstones;
   private queue: Promise<void> = Promise.resolve();
   private wanted: string[] = [];
@@ -45,13 +45,16 @@ export class Sync {
   private timers = new Map<string, number>();
   /** How often each book was sent back in this round, so two devices can never argue forever. */
   private echoes = new Map<string, number>();
+  /** The last version seen of each book here. */
+  private known = new Map<string, Stamp>();
+  private mirrored = new Set<string>();
   private scans = new Map<string, (r: ScanResult) => void>();
 
   constructor(private app: App, private plugin: RafPlugin) {
     // Kept outside the plugin's settings, because those get copied between devices along with a vault.
     this.me = (app.loadLocalStorage("raf-device") as string | null) ?? crypto.randomUUID();
     app.saveLocalStorage("raf-device", this.me);
-    this.bases = (app.loadLocalStorage("raf-sync-base") as Record<string, Index> | null) ?? {};
+    this.bases = (app.loadLocalStorage("raf-sync-base") as Record<string, Bases> | null) ?? {};
     this.dead = (app.loadLocalStorage("raf-deleted") as Tombstones | null) ?? {};
   }
 
@@ -78,6 +81,7 @@ export class Sync {
     const api = plugins["lan-link"]?.api;
     if (api?.version !== 1) return;
     this.api = api;
+    void this.remember();
     this.channel = api.channel(this.plugin.manifest.id);
     this.cleanup = [
       this.channel.onMessage((data) => this.receive(data)),
@@ -138,20 +142,39 @@ export class Sync {
     void this.sendIndex(true);
   }
 
-  private async sendIndex(reply: boolean): Promise<void> {
-    this.echoes.clear();
+  /** Reads every book, also so that a later deletion knows what was deleted. */
+  private async remember(): Promise<Index> {
     const books = await this.plugin.library.stamps();
-    for (const id of Object.keys(this.dead)) if (id in books) delete this.dead[id];
-    this.send({ t: "index", books, dead: this.dead, reply });
+    this.known = new Map(Object.entries(books));
+    return books;
   }
 
-  private get base(): Index {
+  private async side(): Promise<Side> {
+    const books = await this.remember();
+    for (const id of Object.keys(this.dead)) if (has(books, id)) this.revive(id);
+    return { books, dead: this.dead, tags: Object.fromEntries(Object.entries(this.base).map(([id, b]) => [id, baseTag(b)])) };
+  }
+
+  private async sendIndex(reply: boolean): Promise<void> {
+    this.echoes.clear();
+    this.send({ t: "index", ...(await this.side()), reply });
+  }
+
+  private get base(): Bases {
     return (this.bases[this.peerId ?? ""] ??= {});
   }
 
-  private agree(id: string, stamp: Stamp): void {
-    this.base[id] = stamp;
+  private baseFor(id: string) {
+    return has(this.base, id) ? this.base[id] : undefined;
+  }
+
+  private agree(r: BookRecord): void {
+    this.base[r.id] = baseOf(r);
     this.store();
+  }
+
+  private sendBook(r: BookRecord): boolean {
+    return this.send({ t: "book", r, b: baseTag(this.baseFor(r.id)) });
   }
 
   private store(): void {
@@ -197,17 +220,17 @@ export class Sync {
       case "want":
         for (const id of strings(m.ids).slice(0, BATCH)) {
           const r = await this.plugin.library.record(id);
-          if (!r || !this.send({ t: "book", r })) this.send({ t: "none", id });
+          if (!r || !this.sendBook(r)) this.send({ t: "none", id });
         }
         return;
       case "none":
         return this.arrived(String(m.id));
       case "book":
-        return this.takeBook(m.r);
+        return this.takeBook(m);
       case "have": {
         const r = typeof m.id === "string" ? await this.plugin.library.record(m.id) : null;
         const stamp = toStamp(m.s);
-        if (r && stamp && same(stampOf(r), stamp)) this.agree(r.id, stamp);
+        if (r && stamp && same(stampOf(r), stamp)) this.agree(r);
         return;
       }
       case "cover?": {
@@ -234,19 +257,30 @@ export class Sync {
   }
 
   private async compare(m: Message): Promise<void> {
-    const theirs: Index = {};
-    for (const [id, s] of Object.entries((m.books ?? {}) as object)) {
-      const stamp = toStamp(s);
-      if (stamp) theirs[id] = stamp;
+    const theirs: Side = { books: {}, dead: {}, tags: {} };
+    for (const [id, x] of Object.entries((m.books ?? {}) as object)) {
+      const s = toStamp(x);
+      if (s) theirs.books[id] = s;
     }
-    const theirDead: Tombstones = {};
-    for (const [id, at] of Object.entries((m.dead ?? {}) as object)) if (typeof at === "number") theirDead[id] = at;
+    for (const [id, x] of Object.entries((m.dead ?? {}) as object)) {
+      const s = toStamp((x as { s?: unknown } | null)?.s);
+      if (s) theirs.dead[id] = { at: 0, s };
+    }
+    for (const [id, x] of Object.entries((m.tags ?? {}) as object)) if (typeof x === "string") theirs.tags[id] = x;
 
     const { library, settings } = this.plugin;
-    const p = plan(await library.stamps(), theirs, this.base, this.dead, theirDead, settings.syncDeletions);
-    for (const id of p.equal) this.base[id] = theirs[id];
-    this.store();
-    for (const id of p.remove) await library.trash(id);
+    const p = plan(await this.side(), theirs, this.base, settings.syncDeletions);
+    for (const id of p.equal) {
+      if (same(this.baseFor(id)?.s, theirs.books[id])) continue;
+      const r = await library.record(id);
+      if (r && same(stampOf(r), theirs.books[id])) this.agree(r);
+    }
+    for (const id of p.remove) {
+      // The other device's deletion, so it isn't remembered as this one's.
+      this.mirrored.add(id);
+      delete this.base[id];
+      await library.trash(id);
+    }
     if (p.remove.length) new Notice(`Moved ${p.remove.length} book${p.remove.length > 1 ? "s" : ""} to the trash, as on ${this.peerName}`);
     if (m.reply === true) await this.sendIndex(false);
     this.received = 0;
@@ -287,13 +321,14 @@ export class Sync {
     this.quiet = true;
   }
 
-  private async takeBook(raw: unknown): Promise<void> {
-    const theirs = parseRecord(raw);
-    if (!theirs || bookId(theirs.props) !== theirs.id) return;
+  private async takeBook(m: Message): Promise<void> {
+    const theirs = parseRecord(m.r);
+    if (!theirs || bookId(theirs.props) !== theirs.id) return this.arrived(String((m.r as { id?: unknown } | null)?.id));
     const { id } = theirs;
     const { library } = this.plugin;
     const mine = await library.record(id);
-    const merged = mine ? merge(mine, theirs, this.base[id]) : theirs;
+    const base = this.baseFor(id);
+    const merged = mine ? merge(mine, theirs, m.b === baseTag(base) ? base : undefined) : theirs;
     const stamp = stampOf(merged);
     if (!mine || !same(stamp, stampOf(mine))) {
       const cover = await library.save(merged);
@@ -302,12 +337,12 @@ export class Sync {
       if (cover) this.send({ t: "cover?", name: cover });
     }
     if (same(stamp, stampOf(theirs))) {
-      this.agree(id, stamp);
+      this.agree(merged);
       this.send({ t: "have", id, s: stamp });
     } else {
       const n = this.echoes.get(id) ?? 0;
       this.echoes.set(id, n + 1);
-      if (n < 3) this.send({ t: "book", r: merged });
+      if (n < 3) this.sendBook(merged);
     }
     this.arrived(id);
   }
@@ -315,21 +350,34 @@ export class Sync {
   // Changes made on this device
 
   bookChanged(file: TFile): void {
-    if (!this.ready || this.peerId === this.me || !this.plugin.settings.autoSync) return;
+    const added = bookId(this.plugin.library.props(file));
+    if (added && has(this.dead, added)) this.revive(added);
+    if (!this.installed) return;
     window.clearTimeout(this.timers.get(file.path));
     const push = async () => {
       this.timers.delete(file.path);
       const id = bookId(this.plugin.library.props(file));
-      const r = id && this.peerId ? await this.plugin.library.record(id) : null;
-      if (!r || same(stampOf(r), this.base[r.id])) return;
+      const r = id ? await this.plugin.library.record(id) : null;
+      if (!r) return;
+      this.known.set(r.id, stampOf(r));
+      if (!this.ready || this.peerId === this.me || !this.plugin.settings.autoSync) return;
+      if (same(stampOf(r), this.baseFor(r.id)?.s)) return;
       this.echoes.delete(r.id);
-      this.send({ t: "book", r });
+      this.sendBook(r);
     };
     this.timers.set(file.path, window.setTimeout(() => void push(), 2500));
   }
 
+  /** A deleted book that is back counts as new, or the other device wouldn't hear of it. */
+  private revive(id: string): void {
+    delete this.dead[id];
+    for (const base of Object.values(this.bases)) delete base[id];
+    this.store();
+  }
+
   bookDeleted(id: string): void {
-    this.dead[id] = Date.now();
+    if (this.mirrored.delete(id)) return;
+    this.dead[id] = { at: Date.now(), s: this.known.get(id) };
     this.store();
   }
 

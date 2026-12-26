@@ -54,7 +54,7 @@ export class ShelfView extends BasesView {
 
     const top = this.root.scrollTop;
     this.root.empty();
-    this.root.setCssProps({ "--raf-size": `${size}px` });
+    this.root.setCssProps({ "--raf-chosen": `${size}px` });
     this.root.toggleClass("is-spines", spines);
     this.root.toggleClass("has-captions", captions && !spines);
     this.header(groups.reduce((n, g) => n + g.books.length, 0), spines);
@@ -142,7 +142,10 @@ export class ShelfView extends BasesView {
   private cover(row: HTMLElement, b: ShelfBook): void {
     const el = this.item(row, b, "raf-book");
     const face = el.createDiv("raf-face");
-    face.createDiv({ cls: "raf-face-title", text: b.title });
+    const title = face.createDiv({ cls: "raf-face-title", text: b.title });
+    // Long words get smaller letters instead of being cut in two.
+    const longest = Math.max(...b.title.split(/\s+/).map((w) => w.length));
+    if (longest > 9) title.setCssProps({ "--raf-fit": String(9 / longest) });
     face.createDiv({ cls: "raf-face-author", text: b.author });
     if (b.cover) {
       const img = face.createEl("img", { attr: { alt: "", loading: "lazy", draggable: "false", referrerpolicy: "no-referrer" } });
@@ -161,7 +164,7 @@ export class ShelfView extends BasesView {
       "--raf-tall": String(0.84 + (hue(b.title + b.author) % 17) / 100),
     });
     el.createSpan({ cls: "raf-spine-title", text: b.title });
-    el.createSpan({ cls: "raf-spine-author", text: b.author.split(",")[0].split(" ").pop() ?? "" });
+    if (b.title.length < 16) el.createSpan({ cls: "raf-spine-author", text: b.author.split(",")[0].split(" ").pop() ?? "" });
     if (b.read > 0 && b.read < 1) el.createDiv("raf-read").setCssProps({ "--raf-read": `${b.read * 100}%` });
   }
 }

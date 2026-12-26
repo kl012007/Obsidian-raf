@@ -1,4 +1,4 @@
-import { BookData, isTurkishIsbn, mergeBooks, MergedBook, sameWork } from "./book";
+import { BookData, fold, isTurkishIsbn, mergeBooks, MergedBook, sameWork } from "./book";
 import { Provider, PROVIDERS } from "./providers";
 
 export interface SourceSetting {
@@ -83,6 +83,7 @@ export interface SearchHit {
 
 export async function searchText(query: string, opts: LookupOptions): Promise<{ hits: SearchHit[]; report: SourceReport[] }> {
   const { results, report } = await ask(ranked(opts), opts, (p, key) => p.byText(query, key), (l) => l.length > 0);
+  for (const r of results) r.result = dropRepeats(r.result);
   const groups: BookData[][] = [];
   // Take everyone's first result, then everyone's second, so no source fills the list alone.
   const longest = Math.max(0, ...results.map((r) => r.result.length));
@@ -90,7 +91,7 @@ export async function searchText(query: string, opts: LookupOptions): Promise<{ 
     for (const { result } of results) {
       const book = result[i];
       if (!book?.title) continue;
-      const group = groups.find((g) => fits(g, book));
+      const group = groups.find((g) => fits(g, book) && book.isbn && g.some((b) => b.isbn === book.isbn)) ?? groups.find((g) => fits(g, book));
       if (group) group.push(book);
       else groups.push([book]);
     }
@@ -103,12 +104,22 @@ export async function searchText(query: string, opts: LookupOptions): Promise<{ 
   return { hits, report };
 }
 
+/** Open catalogues often hold several copies of one record. */
+function dropRepeats(books: BookData[]): BookData[] {
+  const seen = new Set<string>();
+  return books.filter((b) => {
+    const key = [b.title, b.authors?.[0], b.publisher, b.year, b.isbn].map((x) => fold(String(x ?? ""))).join("|");
+    return !seen.has(key) && seen.add(key);
+  });
+}
+
 /** Different ISBNs are different editions, and one source never lists the same book twice. */
 function fits(group: BookData[], book: BookData): boolean {
   if (group.some((g) => g.source === book.source)) return false;
   const isbn = group.find((g) => g.isbn)?.isbn;
   if (isbn && book.isbn) return isbn === book.isbn;
-  return group.some((g) => sameWork(g, book));
+  // Everyone in it, or a result without an author would join two authors' books.
+  return group.every((g) => sameWork(g, book));
 }
 
 /** Fills in a search result: by ISBN from everyone when there is one, and from each source's own page. */
@@ -121,7 +132,9 @@ export async function completeHit(hit: SearchHit, opts: LookupOptions): Promise<
       return more ? mergeBooks([more, b]).book : b;
     })
   );
-  const own = mergeBooks(detailed).book;
+  // Details can reveal that a source meant another edition. The one that was shown is the one to save.
+  const isbn = hit.merged.isbn ?? detailed.find((b) => b.isbn)?.isbn;
+  const own = mergeBooks(detailed.filter((b) => !b.isbn || b.isbn === isbn)).book;
   if (!own.isbn) return own;
   const { book } = await lookupIsbn(own.isbn, opts);
   // What the user picked keeps its title; the rest follows the ranking.

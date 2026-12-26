@@ -80,7 +80,7 @@ export function parseProduct(doc: Document): BookData | null {
     language: languageName(textOf(row("dil")) ?? str(ld.inLanguage)),
     genres: names(Array.from(doc.querySelectorAll(".ky-pd-attributes__category-item")).map((e) => textOf(e)).filter((t) => t && fold(t) !== "kitap")),
     description: htmlToText(str(ld.description)) ?? textOf(doc.querySelector(".ky-pd-about__description-content")),
-    cover: httpsUrl(typeof image === "string" ? image : image?.url)?.replace(/\/(wi|mh):\d+\//, "/wi:800/"),
+    cover: httpsUrl((typeof image === "string" ? image : image?.url) ?? doc.querySelector("meta[property='og:image']")?.getAttribute("content"))?.replace(/\/(wi|mh):\d+\//, "/wi:800/"),
     url: httpsUrl(ld.url) ?? httpsUrl(doc.querySelector("link[rel=canonical]")?.getAttribute("href")),
   });
 }

@@ -1,8 +1,5 @@
 /* Shelf */
 .raf-shelf {
-  --raf-size: 150px;
-  --raf-gap: calc(var(--raf-size) * 0.14);
-  --raf-air: calc(var(--raf-size) * 0.2);
   --raf-plank: 5px;
   height: 100%;
   overflow-y: auto;
@@ -29,6 +26,10 @@
   color: var(--text-on-accent);
 }
 .raf-section {
+  /* The chosen size, unless that would leave a phone with fewer than three books in a row. */
+  --raf-size: min(var(--raf-chosen, 150px), 43.4cqw);
+  --raf-gap: calc(var(--raf-size) * 0.14);
+  --raf-air: calc(var(--raf-size) * 0.2);
   margin-top: var(--size-4-6);
 }
 .raf-section-head {
@@ -71,11 +72,6 @@
   --raf-wood: #3b3834;
   --raf-shade: rgba(0, 0, 0, 0.4);
 }
-/* A short row starts at the left instead of spreading out. */
-.raf-row::after {
-  content: "";
-  grid-column-end: -1;
-}
 
 .raf-item {
   position: relative;
@@ -107,7 +103,7 @@
   -webkit-line-clamp: 5;
   overflow: hidden;
   font-family: Georgia, "Times New Roman", serif;
-  font-size: calc(var(--raf-size) * 0.092);
+  font-size: calc(var(--raf-size) * 0.092 * var(--raf-fit, 1));
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
@@ -142,6 +138,9 @@
   bottom: 0;
   height: 4px;
   background: rgba(0, 0, 0, 0.45);
+}
+.raf-spine .raf-read {
+  writing-mode: horizontal-tb;
 }
 .raf-read::before {
   content: "";
@@ -185,9 +184,6 @@
   flex-wrap: wrap;
   justify-content: flex-start;
   column-gap: 2px;
-}
-.is-spines .raf-row::after {
-  content: none;
 }
 .raf-spine {
   display: flex;
@@ -334,6 +330,12 @@
 .raf-star.is-on svg {
   color: var(--color-yellow);
   fill: currentColor;
+}
+
+/* The card already shows the title and details, so reading view doesn't repeat them. They are still there when editing. */
+body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .metadata-container,
+body.raf-tidy-pages .markdown-preview-view:has(.raf-card) .inline-title {
+  display: none;
 }
 
 /* Scanner */

@@ -81,7 +81,9 @@ export function fold(s: string): string {
 const LANG_ALIASES: Record<string, string> = {
   tur: "tr", turkce: "tr", eng: "en", ingilizce: "en", ger: "de", deu: "de", almanca: "de", fre: "fr", fra: "fr",
   fransizca: "fr", spa: "es", ispanyolca: "es", ita: "it", italyanca: "it", rus: "ru", rusca: "ru", ara: "ar",
-  arapca: "ar", jpn: "ja", japonca: "ja", kur: "ku", kurtce: "ku", lat: "la", latince: "la", por: "pt", dut: "nl",
+  arapca: "ar", yunanca: "el", portekizce: "pt", cince: "zh", korece: "ko", ibranice: "he", heb: "he", hollandaca: "nl",
+  lehce: "pl", pol: "pl", isvecce: "sv", swe: "sv", azerice: "az", aze: "az", osmanlica: "ota", ukraynaca: "uk", ermenice: "hy", bulgarca: "bg",
+  jpn: "ja", japonca: "ja", kur: "ku", kurtce: "ku", lat: "la", latince: "la", por: "pt", dut: "nl",
   nld: "nl", gre: "el", ell: "el", per: "fa", fas: "fa", farsca: "fa", chi: "zh", zho: "zh", kor: "ko",
 };
 
@@ -100,7 +102,9 @@ export function languageName(raw: string | undefined | null): string | undefined
       // Not a language code; keep the text as it is.
     }
   }
-  return s[0].toLocaleUpperCase() + s.slice(1).toLocaleLowerCase();
+  // Fixed rules rather than the device's, so two devices always agree. İ and I only lower correctly as Turkish.
+  const locale = /[çğışöüÇĞİŞÖÜ]/.test(s) ? "tr" : "en";
+  return s[0].toLocaleUpperCase(locale) + s.slice(1).toLocaleLowerCase(locale);
 }
 
 export function yearOf(raw: unknown): number | undefined {
@@ -109,7 +113,8 @@ export function yearOf(raw: unknown): number | undefined {
 }
 
 export function pagesOf(raw: unknown): number | undefined {
-  const n = typeof raw === "number" ? raw : parseInt(String(raw ?? "").replace(/[^\d]/g, ""), 10);
+  // The first number, reading "1.250" as a thousand and "352.0" as 352.
+  const n = typeof raw === "number" ? raw : Number(String(raw ?? "").match(/\d{1,3}(?:[.,]\d{3})+(?!\d)|\d+/)?.[0].replace(/\D/g, "") ?? 0);
   return Number.isInteger(n) && n > 0 && n < 100_000 ? n : undefined;
 }
 
@@ -157,7 +162,7 @@ export interface MergedBook {
 
 /** Takes each field from the first source that has it. `books` must already be in rank order. */
 export function mergeBooks(books: BookData[]): MergedBook {
-  const book: BookData = { source: names(books.map((b) => b.source))?.join(", ") ?? "" };
+  const book: BookData = { source: names(books.flatMap((b) => b.source.split(", ")))?.join(", ") ?? "" };
   const from: MergedBook["from"] = {};
   for (const field of FIELDS) {
     const hit = books.find((b) => !isEmpty(b[field]));

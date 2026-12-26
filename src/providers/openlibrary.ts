@@ -69,7 +69,8 @@ export const openLibrary: Provider = {
     });
     return (res.docs ?? []).map((d): BookData => {
       // A result is a work with many editions. ISBN, publisher and language are only certain if there is one.
-      const one = d.isbn?.length === 1;
+      const isbns = new Set(d.isbn?.map((i) => toIsbn13(i)).filter((i) => i)); // each is listed as ISBN-10 and 13
+      const one = isbns.size === 1;
       return compact({
         source: this.name,
         title: d.title,
@@ -77,7 +78,7 @@ export const openLibrary: Provider = {
         authors: names(d.author_name),
         year: yearOf(d.first_publish_year),
         pages: pagesOf(d.number_of_pages_median),
-        isbn: (one && toIsbn13(d.isbn?.[0])) || undefined,
+        isbn: (one && [...isbns][0]) || undefined,
         publisher: one ? d.publisher?.[0] : undefined,
         language: d.language?.length === 1 ? languageName(d.language[0]) : undefined,
         cover: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : undefined,

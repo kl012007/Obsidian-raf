@@ -237,6 +237,7 @@ export class Library {
   private async saveCover(book: BookData): Promise<string | undefined> {
     const urls = book.covers ?? (book.cover ? [book.cover] : []);
     if (!this.settings().downloadCovers) return urls[0];
+    let unreachable: string | undefined;
     for (const url of urls.slice(0, 5)) {
       try {
         const res = await requestUrl({ url, throw: false });
@@ -244,10 +245,11 @@ export class Library {
         if (!ext) continue;
         return coverLink(await this.writeCover(`${book.isbn ?? safeName(book.title ?? "cover")}.${ext}`, res.arrayBuffer));
       } catch {
-        // Try the next source's cover.
+        unreachable ??= url; // Try the next source's cover.
       }
     }
-    return undefined;
+    // Shown from the web instead, once there is a connection.
+    return unreachable;
   }
 
   /** Never replaces an image that is already there. */

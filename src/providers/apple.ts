@@ -23,10 +23,12 @@ export const apple: Provider = {
     return hit ? { ...hit, isbn } : null;
   },
   async byText(query) {
-    const lists = await Promise.all(
+    const lists = await Promise.allSettled(
       ["tr", "us"].map((c) => get(`${API}/search?term=${encodeURIComponent(query)}&country=${c}&media=ebook&entity=ebook&limit=5`))
     );
-    return lists.flat();
+    const failed = lists.find((l) => l.status === "rejected");
+    if (failed && lists.every((l) => l.status === "rejected")) throw failed.reason;
+    return lists.flatMap((l) => (l.status === "fulfilled" ? l.value : []));
   },
 };
 

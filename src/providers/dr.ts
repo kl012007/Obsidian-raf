@@ -53,10 +53,10 @@ export function parseDr(product: Loose, details: Loose = {}): BookData {
   const who = (r: string) => names(people.filter((p) => role(p) === r).map((p) => str(p.FullName ?? p.Name ?? p.PersonName)));
 
   const attrs = [product.Attributes, product.ProductSpecifications, details.ProductSpecifications, details.Attributes].flatMap(list);
-  const attr = (...labels: string[]) => {
+  const attr = (label: RegExp) => {
     for (const a of attrs) {
       const name = fold(str(a.SpecificationAttributeName ?? a.Name ?? a.Key ?? a.Text) ?? "");
-      if (!labels.some((l) => name.includes(l)) || (!labels.includes("orijinal") && name.includes("orijinal"))) continue;
+      if (!label.test(name)) continue;
       const option = list(a.Option ?? a.Options ?? a.Values)[0];
       const value = str(a.ValueRaw) ?? str(a.Value) ?? str(option?.ValueText ?? option?.Text ?? option?.Value ?? option?.Name);
       if (value) return value;
@@ -69,15 +69,15 @@ export function parseDr(product: Loose, details: Loose = {}): BookData {
   return compact({
     source: dr.name,
     title: str(details.ProductName) ?? str(product.Name),
-    originalTitle: attr("orijinal"),
+    originalTitle: attr(/^orijinal ad|^ozgun ad/),
     authors: who("author"),
     translators: who("translator"),
     publisher: str(details.PublisherName) ?? str(product.Manufacturer) ?? str(product.PublisherName) ?? str(product.BrandName),
-    year: yearOf(attr("baski yili", "basim yili", "yayin tarihi", "yayin yili", "baski tarihi", "basim tarihi")),
-    pages: pagesOf(attr("sayfa")),
+    year: yearOf(attr(/(baski|basim|yayin) (yili|tarihi)/)),
+    pages: pagesOf(attr(/sayfa/)),
     isbn: toIsbn13(str(details.Barcode)) ?? toIsbn13(str(product.Barcode)) ?? undefined,
-    language: languageName(attr("dil")),
-    genres: names(attr("kategori", "tur")?.split(/[/>,]/)),
+    language: languageName(attr(/^dili?$|(baski|basim|yayin) dili/)),
+    genres: names(attr(/^(alt )?kategori( adi)?$|^turu?$/)?.split(/[/>,]/)),
     description: htmlToText(str(details.FullDescription) ?? str(details.Description) ?? str(details.ShortDescription)),
     cover: code ? `https://i.dr.com.tr/cache/600x600-0/originals/${code}-1.jpg` : httpsUrl(product.ImageUrl),
     url: link ? httpsUrl(link.startsWith("http") ? link : `${BASE}/${link.replace(/^\//, "")}`) : undefined,
