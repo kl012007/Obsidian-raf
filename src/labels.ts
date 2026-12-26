@@ -8,6 +8,8 @@ export interface Label {
 export interface Labels {
   n: number;
   list: Label[];
+  /** The library that its scans go to, on the device it scans for. */
+  lib?: string;
 }
 
 export const NO_LABELS: Labels = { n: 0, list: [] };
@@ -21,19 +23,19 @@ export const canLabel = (name: string): boolean => /^[^\s:#[\]{}"'|>&*!%@`,][^\n
 
 /** From another device or from storage, so checked. */
 export function readLabels(x: unknown): Labels | null {
-  const { n, list } = (x ?? {}) as { n?: unknown; list?: unknown };
+  const { n, list, lib } = (x ?? {}) as { n?: unknown; list?: unknown; lib?: unknown };
   if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || !Array.isArray(list)) return null;
   const out: Label[] = [];
   for (const l of list.slice(0, 12) as Partial<Label>[]) {
     if (typeof l?.name !== "string" || typeof l.value !== "string" || !canLabel(l.name.trim())) continue;
     if (!out.some((o) => o.name === l.name?.trim())) out.push({ name: l.name.trim(), value: l.value.slice(0, 100) });
   }
-  return { n, list: out };
+  return { n, list: out, ...(typeof lib === "string" && lib.length <= 60 ? { lib } : {}) };
 }
 
 /** Which of two to keep. Both devices choose the same, even if both changed at once. */
 export const laterOf = (a: Labels, b: Labels): Labels =>
-  a.n !== b.n ? (a.n > b.n ? a : b) : JSON.stringify(a.list) > JSON.stringify(b.list) ? a : b;
+  a.n !== b.n ? (a.n > b.n ? a : b) : JSON.stringify([a.list, a.lib]) > JSON.stringify([b.list, b.lib]) ? a : b;
 
 /** As properties, with numbers as numbers so that they sort well. Empty labels are left alone. */
 export const labelProps = (list: Label[]): Record<string, string | number> =>

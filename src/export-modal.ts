@@ -5,6 +5,8 @@ import {
 } from "./export";
 import { localSeparator, Separator } from "./files/csv";
 import { byLife, KIND, KINDS } from "./kinds";
+import type { Library } from "./library";
+import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
 import { safeName } from "./sync-core";
 import { today } from "./template";
@@ -19,8 +21,7 @@ interface Done {
 }
 
 /** Makes the file and puts it in the Exports folder. `entries` were chosen already. */
-async function run(plugin: RafPlugin, plan: Plan, entries: Entry[], title: string): Promise<Done> {
-  const { library } = plugin;
+async function run(library: Library, plan: Plan, entries: Entry[], title: string): Promise<Done> {
   let missing = 0;
   const text = needsText(plan);
   const covers = needsCovers(plan);
@@ -45,7 +46,7 @@ async function run(plugin: RafPlugin, plan: Plan, entries: Entry[], title: strin
 }
 
 const things = (n: number): string => `${n} item${n === 1 ? "" : "s"}`;
-const titleFor = (plan: Plan, name?: string): string => safeName(`${name ?? (plan.kinds.length === 1 ? KIND[plan.kinds[0]].many : "Library")} ${today()}`);
+const titleFor = (plan: Plan, library: Library, name?: string): string => safeName(`${name ?? (plan.kinds.length === 1 ? KIND[plan.kinds[0]].many : library.name)} ${today()}`);
 
 /** Chooses what to export and how. `shown` is what the shelf shows at the moment. */
 export class ExportModal extends Modal {
@@ -60,6 +61,7 @@ export class ExportModal extends Modal {
   private saved: string | undefined;
   private name = "";
   private total!: HTMLElement;
+  private library: Library;
   private go!: HTMLButtonElement;
   private body!: HTMLElement;
   private list: HTMLElement | null = null;
@@ -67,13 +69,18 @@ export class ExportModal extends Modal {
   constructor(private plugin: RafPlugin, private shown?: TFile[]) {
     super(plugin.app);
     this.plan = defaultPlan(localSeparator());
-    this.entries = plugin.library.entries();
+    this.library = plugin.library;
+    this.entries = this.library.entries();
     this.onlyShown = !!shown && shown.length < this.entries.length;
   }
 
   onOpen(): void {
     this.modalEl.addClass("raf-export");
     this.setTitle("Export");
+    libraryPicker(this.contentEl, this.plugin, () => {
+      this.close();
+      new ExportModal(this.plugin).open();
+    });
     this.body = this.contentEl.createDiv();
     const foot = this.contentEl.createDiv("raf-export-foot");
     this.total = foot.createDiv("raf-total");
@@ -236,7 +243,7 @@ export class ExportModal extends Modal {
           this.count();
         });
       });
-    new Setting(el).setName("File name").addText((t) => t.setPlaceholder(titleFor(plan, this.saved)).setValue(this.name).onChange((v) => (this.name = v)));
+    new Setting(el).setName("File name").addText((t) => t.setPlaceholder(titleFor(plan, this.library, this.saved)).setValue(this.name).onChange((v) => (this.name = v)));
     let save = this.saved ?? "";
     new Setting(el)
       .setName("Save these choices")
@@ -292,7 +299,7 @@ export class ExportModal extends Modal {
 
   private readTexts(): Promise<void> {
     return (this.texts ??= (async () => {
-      for (const e of this.entries) Object.assign(e, await this.plugin.library.textOf(e.path));
+      for (const e of this.entries) Object.assign(e, await this.library.textOf(e.path));
       this.count();
     })());
   }
@@ -352,7 +359,7 @@ export class ExportModal extends Modal {
     this.go.setText("Exporting…");
     try {
       if (this.plan.filters.some((f) => f.prop === TEXT)) await this.readTexts();
-      const done = await run(this.plugin, this.plan, this.chosen, safeName(this.name) || titleFor(this.plan, this.saved));
+      const done = await run(this.library, this.plan, this.chosen, this.name.trim() ? safeName(this.name) : titleFor(this.plan, this.library, this.saved));
       this.close();
       new DoneModal(this.plugin, done).open();
     } catch (e) {
@@ -424,7 +431,7 @@ export class SavedExportModal extends FuzzySuggestModal<SavedPlan> {
       if (plan.filters.some((f) => f.prop === TEXT)) for (const e of entries) Object.assign(e, await this.plugin.library.textOf(e.path));
       const chosen = choose(entries, plan);
       if (!chosen.length) return void new Notice(`Nothing in your library fits “${name}” now.`);
-      new DoneModal(this.plugin, await run(this.plugin, plan, chosen, titleFor(plan, name))).open();
+      new DoneModal(this.plugin, await run(this.plugin.library, plan, chosen, titleFor(plan, this.plugin.library, name))).open();
     })().catch((e) => {
       console.error("Raf: the export failed", e);
       new Notice(`Couldn't export it: ${(e as Error).message}`);

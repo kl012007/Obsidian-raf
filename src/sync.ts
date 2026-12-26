@@ -1,7 +1,8 @@
 import { App, arrayBufferToBase64, base64ToArrayBuffer, Events, Notice, TFile } from "obsidian";
 import { toCode } from "./book";
 import { labelText, laterOf, Labels, NO_LABELS, readLabels } from "./labels";
-import { AddResult, AddState, bookId, coverName, imageType } from "./library";
+import { MAIN, Offer, readOffers } from "./libraries";
+import { AddResult, AddState, bookId, coverName, imageType, Library } from "./library";
 import type RafPlugin from "./main";
 import { baseOf, Bases, baseTag, BookRecord, has, hash, Index, Joiner, merge, parseRecord, plan, same, Side, stampOf, Stamp, Tombstones, toParts } from "./sync-core";
 
@@ -33,6 +34,8 @@ export interface Scan {
   code: string;
   at: number;
   state: "busy" | AddState;
+  /** The id of the library it went to. */
+  lib: string;
   labels: Labels["list"];
   title?: string;
   path?: string;
@@ -49,6 +52,8 @@ const STATES: AddState[] = ["added", "exists", "missing", "failed"];
 /** In the place of a scanner's id: the labels that all of them get. */
 export const SHARED = "";
 
+const SYNCING = new Set(["index", "want", "none", "book", "have", "cover?", "cover"]);
+
 /** One connected device. */
 export class Peer {
   /** Its Raf id. Null until it has said hello, so also when Raf isn't running there. */
@@ -60,6 +65,8 @@ export class Peer {
   stalled = 0;
   received = 0;
   quiet = true;
+  /** What libraries it has. Empty for older versions, which have one. */
+  libraries: Offer[] = [];
   /** The books it had when it last listed them. */
   shown = new Set<string>();
   /** How often each book was sent back in this round, so two devices can never argue forever. */
@@ -69,7 +76,8 @@ export class Peer {
 }
 
 /**
- * Keeps the library the same on every connected device, and lets some be barcode scanners for another.
+ * Keeps a library the same on every connected device. Each library has a Sync and a LAN Link channel of its own.
+ * The one of the first library also lets devices be barcode scanners for another, into any library.
  * Triggers "change" when a device, a scan or a label changed.
  */
 export class Sync extends Events {
@@ -105,20 +113,38 @@ export class Sync extends Events {
   /** Answers to the last scans, in case one is asked for twice. */
   private answers = new Map<string, Promise<Message>>();
 
-  constructor(private app: App, private plugin: RafPlugin) {
+  constructor(private app: App, private plugin: RafPlugin, private library: Library = plugin.library) {
     super();
     // Kept outside the plugin's settings, because those get copied between devices along with a vault.
     this.me = (app.loadLocalStorage("raf-device") as string | null) ?? crypto.randomUUID();
     app.saveLocalStorage("raf-device", this.me);
-    this.bases = (app.loadLocalStorage("raf-sync-base") as Record<string, Bases> | null) ?? {};
-    this.dead = (app.loadLocalStorage("raf-deleted") as Tombstones | null) ?? {};
-    this.past = (app.loadLocalStorage("raf-past") as Record<string, number> | null) ?? {};
-    this.left = (app.loadLocalStorage("raf-left") as Record<string, string> | null) ?? {};
+    this.bases = (app.loadLocalStorage(this.key("raf-sync-base")) as Record<string, Bases> | null) ?? {};
+    this.dead = (app.loadLocalStorage(this.key("raf-deleted")) as Tombstones | null) ?? {};
+    this.past = (app.loadLocalStorage(this.key("raf-past")) as Record<string, number> | null) ?? {};
+    this.left = (app.loadLocalStorage(this.key("raf-left")) as Record<string, string> | null) ?? {};
     this.labels = {};
     for (const [id, x] of Object.entries((app.loadLocalStorage("raf-labels") as object | null) ?? {})) {
       const labels = readLabels(x);
       if (labels) this.labels[id] = labels;
     }
+  }
+
+  /** The one that also takes care of scanning. */
+  private get isMain(): boolean {
+    return this.library.id === MAIN;
+  }
+  private key(name: string): string {
+    return this.isMain ? name : `${name}/${this.library.id}`;
+  }
+  /** Behind messages, when there are several libraries. */
+  private get inLibrary(): string {
+    return this.plugin.libraries.length > 1 ? ` · ${this.library.name}` : "";
+  }
+
+  /** After the library was removed here. What the other devices have stays. */
+  forget(): void {
+    this.detach();
+    for (const name of ["raf-sync-base", "raf-deleted", "raf-past", "raf-left"]) this.app.saveLocalStorage(this.key(name), null);
   }
 
   get installed(): boolean {
@@ -156,7 +182,7 @@ export class Sync extends Events {
     const api = plugins["lan-link"]?.api;
     if (api?.version !== 1) return;
     this.api = api;
-    const channel = (this.channel = api.channel(this.plugin.manifest.id));
+    const channel = (this.channel = api.channel(this.key(this.plugin.manifest.id)));
     this.cleanup = [
       channel.onMessage((data, from) => {
         const peer = this.peers.get(from?.id ?? "");
@@ -205,7 +231,7 @@ export class Sync extends Events {
 
   /** `re` marks an answer. Everything else gets one, so it doesn't matter which device starts first or restarts. */
   private greet(peer: Peer, re: boolean): void {
-    this.send(peer, { t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync, re });
+    this.send(peer, { t: "hello", v: VERSION, from: this.me, auto: this.plugin.settings.autoSync && this.library.syncs, re });
   }
 
   open(): void {
@@ -226,6 +252,7 @@ export class Sync extends Events {
   // Starting a sync
 
   syncNow(): void {
+    if (!this.library.syncs) return;
     if (!this.ready.length) {
       const [other] = this.silent;
       if (other) new Notice(`Raf isn't running on ${other.name}.`);
@@ -240,9 +267,9 @@ export class Sync extends Events {
 
   /** Reads every book, also so that a later deletion knows what was deleted. */
   private async remember(): Promise<Index> {
-    const books = await this.plugin.library.stamps();
+    const books = await this.library.stamps();
     this.known = new Map(Object.entries(books));
-    for (const [id, file] of this.plugin.library.books()) this.ids.set(file, id);
+    for (const [id, file] of this.library.books()) this.ids.set(file, id);
     return books;
   }
 
@@ -253,6 +280,7 @@ export class Sync extends Events {
   }
 
   private async sendIndex(peer: Peer, reply: boolean): Promise<void> {
+    if (!this.library.syncs) return;
     peer.echoes.clear();
     const { books, dead, tags } = await this.side(peer);
     const back = Object.fromEntries(Object.entries(this.past).filter(([id]) => has(books, id)));
@@ -286,11 +314,11 @@ export class Sync extends Events {
   flush(): void {
     window.clearTimeout(this.timers.get("store"));
     this.timers.delete("store");
-    this.app.saveLocalStorage("raf-sync-base", this.bases);
-    this.app.saveLocalStorage("raf-deleted", this.dead);
-    this.app.saveLocalStorage("raf-past", this.past);
-    this.app.saveLocalStorage("raf-left", this.left);
-    this.app.saveLocalStorage("raf-labels", this.labels);
+    this.app.saveLocalStorage(this.key("raf-sync-base"), this.bases);
+    this.app.saveLocalStorage(this.key("raf-deleted"), this.dead);
+    this.app.saveLocalStorage(this.key("raf-past"), this.past);
+    this.app.saveLocalStorage(this.key("raf-left"), this.left);
+    if (this.isMain) this.app.saveLocalStorage("raf-labels", this.labels);
   }
 
   // Receiving. Everything here comes from another device, so it is checked first.
@@ -320,6 +348,8 @@ export class Sync extends Events {
     if (m.re !== true && real) this.greet(peer, true);
     if (first && real) {
       if (this.plugin.settings.autoSync) void this.sendIndex(peer, m.auto !== true);
+      if (!this.isMain) return;
+      this.sendLibraries(peer);
       this.sendLabels(peer, this.me);
       this.share(m.from);
       this.sendLabels(peer, m.from);
@@ -329,12 +359,14 @@ export class Sync extends Events {
   }
 
   private async handle(peer: Peer, m: Message): Promise<void> {
+    if (!this.library.syncs && SYNCING.has(m.t)) return;
+    if (!this.isMain && !SYNCING.has(m.t)) return;
     switch (m.t) {
       case "index":
         return this.compare(peer, m);
       case "want":
         for (const id of strings(m.ids).slice(0, BATCH)) {
-          const r = await this.plugin.library.record(id);
+          const r = await this.library.record(id);
           if (!r || !this.sendBook(peer, r)) this.send(peer, { t: "none", id });
         }
         return;
@@ -343,13 +375,13 @@ export class Sync extends Events {
       case "book":
         return this.takeBook(peer, m);
       case "have": {
-        const r = typeof m.id === "string" ? await this.plugin.library.record(m.id) : null;
+        const r = typeof m.id === "string" ? await this.library.record(m.id) : null;
         const stamp = toStamp(m.s);
         if (r && stamp && same(stampOf(r), stamp)) this.agree(peer, r);
         return;
       }
       case "cover?": {
-        const data = coverName(m.name) ? await this.plugin.library.readCover(m.name as string) : null;
+        const data = coverName(m.name) ? await this.library.readCover(m.name as string) : null;
         if (data && data.byteLength <= MAX_COVER) this.send(peer, { t: "cover", name: m.name, d: arrayBufferToBase64(data) });
         return;
       }
@@ -357,7 +389,7 @@ export class Sync extends Events {
         const name = coverName(m.name);
         if (!name || typeof m.d !== "string") return;
         const image = base64ToArrayBuffer(m.d);
-        if (imageType(image)) await this.plugin.library.writeCover(name, image);
+        if (imageType(image)) await this.library.writeCover(name, image);
         return;
       }
       case "scan":
@@ -370,11 +402,37 @@ export class Sync extends Events {
         if (labels && (m.of === peer.id || m.of === this.me)) this.takeLabels(peer, m.of as string, labels);
         return;
       }
+      case "libraries":
+        peer.libraries = readOffers(m.list);
+        this.offer(peer);
+        return void this.trigger("change");
       case "open-scanner":
         new Notice(`Scan something for ${peer.name}`);
         this.sendScansTo(peer);
         return this.plugin.openScanner();
     }
+  }
+
+  private sendLibraries(peer: Peer): void {
+    this.send(peer, { t: "libraries", list: this.plugin.libraries.map((l) => ({ id: l.id, name: l.name, sync: l.syncs })) });
+  }
+  /** After one was added, renamed or removed here. */
+  librariesChanged(): void {
+    for (const peer of this.others()) this.sendLibraries(peer);
+    this.trigger("change");
+  }
+  /** Libraries that only other devices have. */
+  get offers(): (Offer & { from: string })[] {
+    const all = this.others().flatMap((p) => p.libraries.filter((o) => o.sync && !this.plugin.libraryById(o.id)).map((o) => ({ ...o, from: p.name })));
+    return all.filter((o, i) => all.findIndex((x) => x.id === o.id) === i);
+  }
+  /** Says once that there is a library to sync. Nothing is added without being asked for. */
+  private offer(peer: Peer): void {
+    const said = strings(this.app.loadLocalStorage("raf-offered"));
+    const fresh = this.offers.filter((o) => !said.includes(o.id));
+    if (!fresh.length) return;
+    this.app.saveLocalStorage("raf-offered", [...said, ...fresh.map((o) => o.id)]);
+    new Notice(`${peer.name} also has ${fresh.map((o) => `“${o.name}”`).join(" and ")}. To sync that library, add it in Raf's settings.`, 10_000);
   }
 
   private async compare(peer: Peer, m: Message): Promise<void> {
@@ -395,7 +453,8 @@ export class Sync extends Events {
     // Deleted on both: the later deletion counts, so that bringing it back undoes both.
     for (const [id, theirDead] of Object.entries(theirs.dead)) if (has(this.dead, id) && this.dead[id].at < theirDead.at) this.dead[id] = theirDead;
 
-    const { library, settings } = this.plugin;
+    const { library } = this;
+    const { settings } = this.plugin;
     const p = plan(await this.side(peer), theirs, this.baseOf(peer), settings.syncDeletions);
     const hidden = new Set([...this.ids].filter(([file]) => library.unreadable(file)).map(([, id]) => id));
     p.want = p.want.filter((id) => !hidden.has(id) && !(has(this.left, id) && !this.left[id]));
@@ -415,7 +474,7 @@ export class Sync extends Events {
       // Obsidian may not say what was deleted, and then the next deletion must still count.
       window.setTimeout(() => this.mirrored.delete(id), 10_000);
     }
-    if (p.remove.length) new Notice(`Moved ${p.remove.length} note${p.remove.length > 1 ? "s" : ""} to the trash, as on ${peer.name}`);
+    if (p.remove.length) new Notice(`Moved ${p.remove.length} note${p.remove.length > 1 ? "s" : ""} to the trash, as on ${peer.name}${this.inLibrary}`);
     if (p.remove.length) this.spread();
     if (m.reply === true) await this.sendIndex(peer, false);
     peer.received = 0;
@@ -449,7 +508,7 @@ export class Sync extends Events {
 
   private finish(peer: Peer): void {
     const n = peer.received;
-    if (n || !peer.quiet) new Notice(n ? `Synced ${n} note${n > 1 ? "s" : ""} from ${peer.name}` : `Up to date with ${peer.name}`);
+    if (n || !peer.quiet) new Notice(n ? `Synced ${n} note${n > 1 ? "s" : ""} from ${peer.name}${this.inLibrary}` : `Up to date with ${peer.name}${this.inLibrary}`);
     peer.received = 0;
     peer.quiet = true;
   }
@@ -458,7 +517,7 @@ export class Sync extends Events {
     const theirs = parseRecord(m.r);
     if (!theirs || bookId(theirs.props) !== theirs.id) return this.arrived(peer, String((m.r as { id?: unknown } | null)?.id));
     const { id } = theirs;
-    const { library } = this.plugin;
+    const { library } = this;
     const olds = strings(m.was).slice(0, 50);
     const now = has(this.left, id) ? this.left[id] : "";
     // If both changed it at once, the later one counts. Otherwise each would keep taking over the other's.
@@ -510,7 +569,8 @@ export class Sync extends Events {
     }
     // Named on the scanner after no source knew it here.
     const file = library.books().get(id);
-    if (file && this.scans.some((x) => x.code === id && !x.path && x.state !== "busy")) this.solve(id, file);
+    const { sync } = this.plugin;
+    if (file && sync.scans.some((x) => x.code === id && x.lib === library.id && !x.path && x.state !== "busy")) sync.solve(id, file, library.id);
     if (same(stamp, stampOf(theirs))) {
       this.agree(peer, merged);
       this.send(peer, { t: "have", id, s: stamp });
@@ -525,22 +585,22 @@ export class Sync extends Events {
   // Changes made on this device
 
   bookChanged(file: TFile): void {
-    const now = bookId(this.plugin.library.props(file));
+    const now = bookId(this.library.props(file));
     const before = this.ids.get(file);
     if (now) {
       this.ids.set(file, now);
       if (has(this.dead, now)) this.revive(now);
       delete this.left[now];
-      if (before && before !== now && !this.plugin.library.books().has(before)) this.changedId(before, now);
+      if (before && before !== now && !this.library.books().has(before)) this.changedId(before, now);
     }
     window.clearTimeout(this.timers.get(file.path));
     const push = async () => {
       this.timers.delete(file.path);
-      const id = bookId(this.plugin.library.props(file));
-      const r = id ? await this.plugin.library.record(id) : null;
+      const id = bookId(this.library.props(file));
+      const r = id ? await this.library.record(id) : null;
       if (!r) return;
       this.known.set(r.id, stampOf(r));
-      if (!this.plugin.settings.autoSync) return;
+      if (!this.plugin.settings.autoSync || !this.library.syncs) return;
       for (const peer of this.others()) {
         if (same(stampOf(r), this.baseFor(peer, r.id)?.s)) continue;
         peer.echoes.delete(r.id);
@@ -580,7 +640,7 @@ export class Sync extends Events {
   bookLeft(file: TFile): void {
     const id = this.ids.get(file);
     this.ids.delete(file);
-    if (!id || this.plugin.library.books().has(id)) return;
+    if (!id || this.library.books().has(id)) return;
     this.left[id] = "";
     this.store();
   }
@@ -614,12 +674,21 @@ export class Sync extends Events {
     return has(this.labels, id) ? this.labels[id] : NO_LABELS;
   }
 
-  setLabels(id: string, list: Labels["list"]): void {
-    this.labels[id] = { n: Math.max(Date.now(), this.labelsOf(id).n + 1), list };
+  setLabels(id: string, list: Labels["list"], lib = this.labelsOf(id).lib): void {
+    this.labels[id] = { n: Math.max(Date.now(), this.labelsOf(id).n + 1), list, ...(lib ? { lib } : {}) };
     this.store();
     // Whoever has to know: the scanner itself, or the device this one scans for.
     for (const peer of this.others()) if (id === peer.id || id === this.me) this.sendLabels(peer, id);
     this.trigger("change");
+  }
+
+  /** The library that a scanner's scans go to, on the device it scans for. Changed on either side, like its labels. */
+  libraryFor(id: string, there: { id: string }[] = this.plugin.libraries): string {
+    const { lib } = this.labelsOf(id);
+    return lib && there.some((l) => l.id === lib) ? lib : MAIN;
+  }
+  setLibraryFor(id: string, lib: string): void {
+    this.setLabels(id, this.labelsOf(id).list, lib);
   }
 
   /** Labels for every scanner, also ones that connect later. Only what changed is passed on, so a scanner keeps its own column. */
@@ -635,7 +704,7 @@ export class Sync extends Events {
   private share(id: string): void {
     const [shared, own] = [this.labelsOf(SHARED), this.labelsOf(id)];
     if (!shared.list.length || own.n >= shared.n) return;
-    this.labels[id] = { n: shared.n, list: combine(own.list, shared.list) };
+    this.labels[id] = { n: shared.n, list: combine(own.list, shared.list), ...(own.lib ? { lib: own.lib } : {}) };
     this.store();
   }
 
@@ -670,7 +739,7 @@ export class Sync extends Events {
   scan(code: string, another?: true): Promise<ScanResult> {
     const { target } = this;
     const { list } = this.labelsOf(this.me);
-    if (!target?.id) return this.add(this.me, code, list, undefined, another);
+    if (!target?.id) return this.add(this.me, code, list, { another, lib: this.plugin.library.id });
     const { id: to, name } = target;
     return new Promise((resolve) => {
       const k = hash(`${this.me}${this.counter++}${code}${Date.now()}`);
@@ -680,35 +749,39 @@ export class Sync extends Events {
         this.asked.delete(k);
         resolve(r);
       };
-      const msg = { t: "scan", code, k, labels: { n: 0, list }, ...(another ? { another } : {}) };
+      const msg = { t: "scan", code, k, labels: { n: 0, list }, ...(target.libraries.length ? { lib: this.libraryFor(this.me, target.libraries) } : {}), ...(another ? { another } : {}) };
       this.asked.set(k, { to, msg, done });
       this.send(target, msg); // sent again when it reconnects, if this one gets lost
     });
   }
 
   /** Looks something up, saves it with its labels, and keeps track of how that went. */
-  async add(by: string, code: string, list: Labels["list"], scan?: Scan, another?: true): Promise<AddResult> {
-    const entry: Scan = scan ?? { by, code, at: Date.now(), state: "busy", labels: list };
+  async add(by: string, code: string, list: Labels["list"], more: { scan?: Scan; another?: true; lib?: string } = {}): Promise<AddResult> {
+    const { scan, another } = more;
+    const library = this.plugin.libraryById(scan?.lib ?? more.lib ?? MAIN);
+    if (!library) return { state: "failed" };
+    const entry: Scan = scan ?? { by, code, at: Date.now(), state: "busy", labels: list, lib: library.id };
     if (scan) scan.state = "busy";
     else this.scans.unshift(entry);
     this.scans.splice(MAX_SCANS);
     this.trigger("change");
-    const r = await this.plugin.library.addCode(code, undefined, list, another);
+    const r = await library.addCode(code, undefined, list, another);
     Object.assign(entry, { state: r.state, title: r.title, path: r.file?.path, copies: r.copies });
     this.trigger("change");
     return r;
   }
 
   /** Takes care of a scan that no source knew, once it was added by hand or by name. */
-  solve(code: string, file: TFile): void {
+  solve(code: string, file: TFile, lib?: string): void {
+    const library = this.plugin.libraryOf(file);
     const labels = new Map<string, Labels["list"][number]>();
     // Oldest first, so that the last place it was scanned at counts.
     for (const s of [...this.scans].reverse()) {
-      if (s.code !== code || s.path || s.state === "busy") continue;
-      Object.assign(s, { state: "added", title: this.plugin.library.title(file), path: file.path });
+      if (s.code !== code || s.path || s.state === "busy" || (lib && s.lib !== lib)) continue;
+      Object.assign(s, { state: "added", title: library.title(file), path: file.path, lib: library.id });
       for (const l of s.labels) labels.set(l.name, l);
     }
-    void this.plugin.library.label(file, [...labels.values()]).catch((e) => console.error("Raf: could not label", code, e));
+    void library.label(file, [...labels.values()]).catch((e) => console.error("Raf: could not label", code, e));
     this.trigger("change");
   }
 
@@ -719,8 +792,8 @@ export class Sync extends Events {
     const key = `${by}|${m.k}`;
     let answer = this.answers.get(key);
     if (!answer) {
-      answer = this.add(by, code, readLabels(m.labels)?.list ?? [], undefined, m.another === true || undefined).then((r) => {
-        this.announce(peer.name, code, r);
+      answer = this.add(by, code, readLabels(m.labels)?.list ?? [], { another: m.another === true || undefined, lib: typeof m.lib === "string" ? m.lib : MAIN }).then((r) => {
+        this.announce(peer.name, code, r, typeof m.lib === "string" ? m.lib : MAIN);
         return { t: "scanned", k: m.k, state: r.state, title: r.title ?? null, ...(r.copies ? { copies: r.copies } : {}) };
       });
       this.answers.set(key, answer);
@@ -732,14 +805,17 @@ export class Sync extends Events {
     if (now) this.send(now, msg);
   }
 
-  private announce(name: string, code: string, r: AddResult): void {
+  private announce(name: string, code: string, r: AddResult, lib: string): void {
     if (this.plugin.hubOpen) return; // shown there
     const what = r.title ?? code;
-    if (r.state === "added") new Notice(`${name} added ${what}`);
+    if (r.state === "added") new Notice(`${name} added ${what}${this.plugin.libraries.length > 1 ? ` to ${this.plugin.libraryById(lib)?.name ?? ""}` : ""}`);
     else if (r.state === "exists") new Notice(r.copies ? `${what}: now ${r.copies} copies` : `Duplicate: ${what} is already on your shelf`);
     else {
       new Notice(`Scanned ${code}, but no source could name it.`);
-      if (this.others().length < 2) this.plugin.openSearch("", code);
+      if (this.others().length < 2) {
+        this.plugin.choose(lib);
+        this.plugin.openSearch("", code);
+      }
     }
   }
 
@@ -751,7 +827,9 @@ export class Sync extends Events {
     const title = typeof m.title === "string" ? m.title.slice(0, 300) : undefined;
     const list = readLabels(asked.msg.labels)?.list ?? [];
     const copies = typeof m.copies === "number" && m.copies > 1 ? Math.floor(m.copies) : undefined;
-    const message = { added: `Added on ${peer.name}`, exists: copies ? `Duplicate: now ${copies} copies on ${peer.name}` : `Duplicate: already on ${peer.name}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
+    const into = peer.libraries.length > 1 ? peer.libraries.find((l) => l.id === asked.msg.lib)?.name : undefined;
+    const on = into ? `in ${into} on ${peer.name}` : `on ${peer.name}`;
+    const message = { added: `Added ${on}`, exists: copies ? `Duplicate: now ${copies} copies ${on}` : `Duplicate: already ${on}`, missing: "No source knows this one", failed: "Couldn't look it up" }[state];
     asked.done({ state, title, copies, message: [message, state === "added" || state === "exists" ? labelText(list) : ""].filter(Boolean).join(" · ") });
   }
 }

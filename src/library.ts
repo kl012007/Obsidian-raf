@@ -4,6 +4,7 @@ import type { Entry } from "./export";
 import { request } from "./http";
 import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBook } from "./import";
 import { copiesOf, Kind, KIND, toKind } from "./kinds";
+import { LibraryConfig, MAIN, TEMPLATES } from "./libraries";
 import { Label, labelProps } from "./labels";
 import { completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
 import type { RafSettings } from "./settings-data";
@@ -67,13 +68,27 @@ export class Library {
   /** Notes that just got another id, which Obsidian still knows by the old one. */
   private renamed = new Map<TFile, { old: string; id: string }>();
 
-  constructor(private app: App, private settings: () => RafSettings, private lookup: () => LookupOptions) {}
+  constructor(private app: App, private settings: () => RafSettings, private lookup: () => LookupOptions, private config: () => LibraryConfig = () => settings().libraries[0], readonly id = MAIN) {}
+
+  get name(): string {
+    return this.config().name;
+  }
+  get syncs(): boolean {
+    return this.config().sync;
+  }
+  /** The template that new notes get. */
+  templateFor(kind: Kind): string {
+    const names = this.templateNames();
+    const chosen = this.config().templates[kind];
+    return names.includes(chosen) ? chosen : names.includes(TEMPLATES[kind]) ? TEMPLATES[kind] : names[0];
+  }
 
   get folder(): string {
-    return normalizePath(this.settings().folder || "Library");
+    return normalizePath(this.config().folder);
   }
   get basePath(): string {
-    return `${this.folder}/Library.base`;
+    // The others are called like their folder, to tell their tabs apart.
+    return `${this.folder}/${this.id === MAIN ? "Library" : this.folder.split("/").pop()}.base`;
   }
   private get templates(): string {
     return `${this.folder}/Templates`;
@@ -121,6 +136,11 @@ export class Library {
       this.known.set(props, facts);
     }
     return facts;
+  }
+
+  /** Also its shelf and its templates. */
+  contains(file: TAbstractFile): boolean {
+    return file.path.startsWith(`${this.folder}/`);
   }
 
   owns(file: TAbstractFile): boolean {
@@ -295,7 +315,7 @@ export class Library {
     const kind = book.kind ?? "book";
     const own = codeOf(book) ? undefined : typeof item?.props.bookId === "string" ? item.props.bookId : crypto.randomUUID();
     const cover = image ? await this.saveImage(image, book.title ?? "") : await this.saveCover(book, own);
-    let note = render(await this.readTemplate(template ?? this.settings().templates[kind]), book, cover);
+    let note = render(await this.readTemplate(template ?? this.templateFor(kind)), book, cover);
     if (own || item) {
       const { props, body } = splitNote(note);
       note = joinNote({ ...props, ...item?.props, type: kind, ...(own ? { bookId: own } : {}) }, item ? bodyFor(item, body) : body);

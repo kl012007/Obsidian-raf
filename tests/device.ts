@@ -115,8 +115,8 @@ interface Channel {
 export class Link {
   connected = false;
   lose: (m: any, from: number) => boolean = () => false;
-  sent: { from: number; m: any }[] = [];
-  private messages = [new Set<(d: unknown) => void>(), new Set<(d: unknown) => void>()];
+  sent: { from: number; m: any; channel: string }[] = [];
+  private messages = [new Map<(d: unknown) => void, string>(), new Map<(d: unknown) => void, string>()];
   private statuses = [new Set<(c: boolean, n: string | null) => void>(), new Set<(c: boolean, n: string | null) => void>()];
 
   set(connected: boolean): void {
@@ -124,20 +124,20 @@ export class Link {
     for (const i of [0, 1]) this.statuses[i].forEach((cb) => cb(connected, connected ? `Device ${1 - i}` : null));
   }
   /** Pretends that device `from` sent something. */
-  inject(from: number, m: unknown): void {
+  inject(from: number, m: unknown, channel = "raf"): void {
     const text = JSON.stringify(m);
-    window.setTimeout(() => this.connected && this.messages[1 - from].forEach((cb) => cb(JSON.parse(text))), 10);
+    window.setTimeout(() => this.connected && this.messages[1 - from].forEach((id, cb) => id === channel && cb(JSON.parse(text))), 10);
   }
-  end(i: number): Channel {
+  end(i: number, channel = "raf"): Channel {
     const on = <T>(set: Set<T>, cb: T) => (set.add(cb), () => void set.delete(cb));
     return {
       send: (m: any) => {
         if (!this.connected) throw new Error("LAN Link is not connected");
         if (new TextEncoder().encode(JSON.stringify(m)).length > 60 * 1024) throw new Error("Message is over 60 KB");
-        this.sent.push({ from: i, m });
-        if (!this.lose(m, i)) this.inject(i, m);
+        this.sent.push({ from: i, m, channel });
+        if (!this.lose(m, i)) this.inject(i, m, channel);
       },
-      onMessage: (cb) => on(this.messages[i], cb),
+      onMessage: (cb) => (this.messages[i].set(cb, channel), () => void this.messages[i].delete(cb)),
       onStatus: (cb) => {
         cb(this.connected, this.connected ? `Device ${1 - i}` : null);
         return on(this.statuses[i], cb);
@@ -174,8 +174,13 @@ function hub(ends: Channel[]): object {
 /** The real library and sync, wired to a vault as main.ts does it. */
 export class Device {
   vault = new Vault();
+  /** The first library and its sync. Others are found by their id. */
   library!: Library;
   sync!: Sync;
+  libraries: Library[] = [];
+  syncs = new Map<string, Sync>();
+  /** Id of the library in use. */
+  current = "main";
   settings: RafSettings;
   openScanner = vi.fn();
   openSearch = vi.fn();
@@ -185,7 +190,7 @@ export class Device {
   private storage = new Map<string, string>();
 
   /** Several links make it a hub, with a LAN Link that knows about more than one device. */
-  constructor(link: Link | Link[] | null, side: number, settings: Partial<RafSettings> = {}) {
+  constructor(link: Link | Link[] | null, side: number, settings: Partial<RafSettings> & { folder?: string } = {}) {
     this.settings = readSettings({ downloadCovers: false, syncDeletions: true, ...settings });
     const { vault } = this;
     this.app = {
@@ -202,40 +207,60 @@ export class Device {
       },
       loadLocalStorage: (k: string) => JSON.parse(this.storage.get(k) ?? "null"),
       saveLocalStorage: (k: string, v: unknown) => void (v === null ? this.storage.delete(k) : this.storage.set(k, JSON.stringify(v))),
-      plugins: { plugins: link ? { "lan-link": { api: { version: 1, open() {}, channel: () => (Array.isArray(link) ? hub(link.map((l) => l.end(side))) : link.end(side)) } } } : {} },
+      plugins: { plugins: link ? { "lan-link": { api: { version: 1, open() {}, channel: (id: string) => (Array.isArray(link) ? hub(link.map((l) => l.end(side, id))) : link.end(side, id)) } } } : {} },
     };
     this.withLink = this.app.plugins.plugins;
-    this.library = new Library(this.app, () => this.settings, () => ({ sources: { book: [], movie: [], music: [] }, smartTurkish: true, keyFor: () => "" }));
-    this.plugin = { manifest: { id: "raf" }, settings: this.settings, library: this.library, openScanner: this.openScanner, openSearch: this.openSearch };
+    this.libraries = this.settings.libraries.map(({ id }) =>
+      new Library(this.app, () => this.settings, () => ({ sources: { book: [], movie: [], music: [] }, smartTurkish: true, keyFor: () => "" }), () => this.settings.libraries.find((l) => l.id === id)!, id));
+    [this.library] = this.libraries;
+    const device = this;
+    this.plugin = {
+      manifest: { id: "raf" }, settings: this.settings, openScanner: this.openScanner, openSearch: this.openSearch, libraries: this.libraries,
+      get library() {
+        return this.libraryById(device.current);
+      },
+      get sync() {
+        return device.sync;
+      },
+      libraryById: (id: string) => this.libraries.find((l) => l.id === id),
+      libraryOf: (f: TFile) => this.libraries.find((l) => l.owns(f)) ?? this.library,
+      choose: (id: string) => (this.current = id),
+    };
     vault.onChanged = (f) => {
-      if (!this.library.owns(f)) return;
-      this.library.changed();
-      this.sync.bookChanged(f);
+      const library = this.libraries.find((l) => l.owns(f));
+      library?.changed();
+      if (library) this.syncs.get(library.id)!.bookChanged(f);
     };
     vault.onRenamed = (f) => {
-      this.library.changed();
-      if (this.library.owns(f)) this.sync.bookChanged(f);
-      else this.sync.bookLeft(f);
+      for (const library of this.libraries) {
+        library.changed();
+        if (library.owns(f)) this.syncs.get(library.id)!.bookChanged(f);
+        else this.syncs.get(library.id)!.bookLeft(f);
+      }
     };
     vault.onDeleted = (f, before) => {
-      if (!this.library.owns(f)) return;
-      this.library.changed();
+      const library = this.libraries.find((l) => l.owns(f));
+      if (!library) return;
+      library.changed();
       const id = bookId(before?.frontmatter);
-      if (id && !this.library.books().has(id)) this.sync.bookDeleted(id);
+      if (id && !library.books().has(id)) this.syncs.get(library.id)!.bookDeleted(id);
     };
     this.start();
   }
 
   /** Starts the plugin, again if it was running. What it stored stays. */
   start(): void {
-    this.sync?.flush();
-    this.sync?.detach();
-    this.sync = new Sync(this.app, this.plugin);
-    this.sync.attach();
+    for (const sync of this.syncs.values()) {
+      sync.flush();
+      sync.detach();
+    }
+    for (const library of this.libraries) this.syncs.set(library.id, new Sync(this.app, this.plugin, library));
+    this.sync = this.syncs.get("main")!;
+    this.syncs.forEach((s) => s.attach());
   }
 
   notes(): string[] {
-    return this.vault.getMarkdownFiles().filter((f) => this.library.owns(f)).map((f) => f.path).sort();
+    return this.vault.getMarkdownFiles().filter((f) => this.libraries.some((l) => l.owns(f))).map((f) => f.path).sort();
   }
   text(path: string): string | undefined {
     return this.vault.files.get(path)?.data as string | undefined;

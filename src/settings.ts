@@ -1,5 +1,6 @@
-import { App, normalizePath, Notice, PluginSettingTab, SecretComponent, Setting } from "obsidian";
+import { App, PluginSettingTab, SecretComponent, Setting } from "obsidian";
 import { Kind, KIND, KINDS } from "./kinds";
+import { LibraryModal, libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
 import { PROVIDERS } from "./providers";
 import { PLACEHOLDERS } from "./template";
@@ -18,17 +19,25 @@ export class RafSettingTab extends PluginSettingTab {
     const toggle = (name: string, desc: string, key: { [K in keyof typeof s]: (typeof s)[K] extends boolean ? K : never }[keyof typeof s]) =>
       new Setting(el).setName(name).setDesc(desc).addToggle((t) => t.setValue(s[key]).onChange((v) => void plugin.save({ [key]: v })));
 
+    const redraw = () => this.display();
+    new Setting(el).setName("Libraries").setHeading();
+    for (const config of s.libraries) {
+      const n = plugin.libraryById(config.id)?.entries().length ?? 0;
+      new Setting(el)
+        .setName(config.name)
+        .setDesc([`${n} item${n === 1 ? "" : "s"}`, `in ${config.folder}`, config.sync ? "" : "only on this device"].filter(Boolean).join(" · "))
+        .addExtraButton((b) => b.setIcon("pencil").setTooltip("Change this library").onClick(() => new LibraryModal(plugin, config, redraw).open()));
+    }
+    for (const offer of sync.offers) {
+      new Setting(el)
+        .setName(offer.name)
+        .setDesc(`On ${offer.from}. Add it to have it here too.`)
+        .addButton((b) => b.setButtonText("Add").onClick(() => new LibraryModal(plugin, null, redraw, offer).open()));
+    }
     new Setting(el)
-      .setName("Library folder")
-      .setDesc("Where your notes, covers, templates and Library.base are kept. Changing it doesn't move existing notes.")
-      .addText((t) => {
-        t.setPlaceholder("Library").setValue(s.folder);
-        t.inputEl.addEventListener("change", () => {
-          const path = normalizePath(t.getValue().trim() || "Library");
-          if (path === "/" || path.split("/").some((p) => p.startsWith("."))) new Notice("Choose a folder that isn't hidden.");
-          else void plugin.save({ folder: path });
-        });
-      });
+      .setName("Add a library")
+      .setDesc("For example one for each person, or for things you want to buy. Libraries never mix: each has its own shelf, templates, search and duplicates.")
+      .addButton((b) => b.setButtonText("Add").onClick(() => new LibraryModal(plugin, null, redraw).open()));
 
     new Setting(el).setName("Sources").setHeading();
     el.createEl("p", {
@@ -39,18 +48,19 @@ export class RafSettingTab extends PluginSettingTab {
     toggle("Turkish stores last for other books", "Kitapyurdu and D&R keep their place for Turkish ISBNs, and drop below the others for the rest.", "smartTurkish");
 
     new Setting(el).setName("Pages").setHeading();
+    libraryPicker(el, plugin, redraw, "Templates of");
     const names = library.templateNames();
     el.createEl("p", {
       cls: "setting-item-description",
       text: `New notes start from a template. They live in ${library.folder}/Templates. Edit them or add your own, for example with a review or a reading log.`,
     });
     for (const kind of KINDS) {
-      const chosen = () => (names.includes(s.templates[kind]) ? s.templates[kind] : names[0]);
+      const chosen = () => library.templateFor(kind);
       new Setting(el)
         .setName(`${KIND[kind].one} template`)
         .addDropdown((d) => {
           names.forEach((n) => d.addOption(n, n));
-          d.setValue(chosen()).onChange((v) => void plugin.save({ templates: { ...s.templates, [kind]: v } }));
+          d.setValue(chosen()).onChange((v) => void plugin.save({ libraries: s.libraries.map((l) => (l.id === library.id ? { ...l, templates: { ...l.templates, [kind]: v } } : l)) }));
         })
         .addExtraButton((b) =>
           b.setIcon("pencil").setTooltip("Edit this template").onClick(async () => {
@@ -79,7 +89,7 @@ export class RafSettingTab extends PluginSettingTab {
       );
     new Setting(el)
       .setName("Export the library")
-      .setDesc(`To Excel, SQLite, CSV and more. Choose what goes in, and save your choices for next time. The files go to ${library.folder}/Exports.`)
+      .setDesc(`To Excel, SQLite, CSV and more. Choose what goes in, and save your choices for next time. The files go to the folder Exports in the library.`)
       .addButton((b) =>
         b.setButtonText("Export").onClick(() => {
           (this.app as unknown as { setting: { close(): void } }).setting.close();
@@ -108,7 +118,7 @@ export class RafSettingTab extends PluginSettingTab {
               ...sync.silent.map((p) => `Connected to ${p.name}, but Raf isn't running there.`),
             ].filter(Boolean).join(" ") || "Not connected."
       )
-      .addButton((b) => b.setButtonText(sync.ready.length ? "Sync now" : "Connect").onClick(() => (sync.ready.length ? sync.syncNow() : sync.open())));
+      .addButton((b) => b.setButtonText(sync.ready.length ? "Sync now" : "Connect").onClick(() => (sync.ready.length ? plugin.syncNow() : sync.open())));
     new Setting(el)
       .setName("Scan hub")
       .setDesc("Scan with several phones into this library at once, and watch what each one does. Every scanner can write labels on its scans, such as the shelf or column.")

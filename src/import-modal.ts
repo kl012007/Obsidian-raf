@@ -4,6 +4,7 @@ import { columnsOf, columnLabel, NOTE, TEXT } from "./export";
 import { Clash, ImportSheet, Incoming, openFile, Opened, TARGETS, toItems } from "./import";
 import { KIND, KINDS } from "./kinds";
 import type { BringResult } from "./library";
+import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
 
 const KEEP = "keep:";
@@ -40,6 +41,7 @@ export class ImportModal extends Modal {
   private start(): void {
     const el = this.contentEl;
     el.empty();
+    libraryPicker(el, this.plugin, () => {}, "Import into");
     el.createEl("p", { text: "Bring in a list of books, movies or music. Nothing is changed until you have seen what is in it." });
     const input = el.createEl("input", { type: "file" });
     input.hide();
@@ -91,6 +93,7 @@ export class ImportModal extends Modal {
     el.empty();
     el.createEl("p", { text: opened.from ? `This is from ${opened.from}.` : this.name });
 
+    libraryPicker(el, this.plugin, () => this.draw(), "Import into");
     for (const sheet of opened.sheets) this.sheet(el, sheet, opened.sheets.length > 1);
 
     const { items, bad } = this.items();
@@ -180,6 +183,8 @@ export class ImportModal extends Modal {
   // Bringing it in
 
   private async run(items: Incoming[]): Promise<void> {
+    // Opening something else meanwhile must not change where the rest goes.
+    const { library } = this.plugin;
     if (this.running) return;
     this.running = true;
     const el = this.contentEl;
@@ -206,7 +211,7 @@ export class ImportModal extends Modal {
         for (const [n, item] of group.entries()) {
           if (this.stopped) break;
           line.setText(String(item.props.title ?? item.code));
-          const result = await this.plugin.library.bring(item, n && !(this.how === "copy" && this.opened?.from !== "Letterboxd") ? "fill" : this.how, this.lookUp).catch((e): BringResult => {
+          const result = await library.bring(item, n && !(this.how === "copy" && this.opened?.from !== "Letterboxd") ? "fill" : this.how, this.lookUp).catch((e): BringResult => {
             console.error("Raf: could not import", item.props.title ?? item.code, e);
             return { state: "failed", title: String(item.props.title ?? item.code) };
           });

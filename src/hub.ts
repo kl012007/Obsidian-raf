@@ -142,6 +142,7 @@ export class HubView extends ItemView {
     if (!card) {
       card = this.grid.createDiv("raf-hub-card");
       card.createDiv("raf-hub-card-head");
+      card.createDiv("raf-hub-into");
       this.editor(id, card);
       card.createDiv("raf-hub-list");
       this.cards.set(id, card);
@@ -159,9 +160,28 @@ export class HubView extends ItemView {
       setIcon(b, "scan-barcode");
       b.addEventListener("click", () => sync.askForScanner([peer]));
     }
+    this.pickLibrary(card.querySelector<HTMLElement>(".raf-hub-into"), id);
     list.empty();
     if (!scans.length) list.createDiv({ cls: "raf-hub-hint", text: "Nothing scanned yet." });
     for (const s of scans.slice(0, 8)) this.drawScan(list, s);
+  }
+
+  /** The library that a scanner's scans go to. It is only drawn again when it changed, so that it can stay open. */
+  private pickLibrary(el: HTMLElement | null, id: string): void {
+    const { libraries, library, sync } = this.plugin;
+    if (!el) return;
+    const mine = id === sync.me;
+    const now = mine ? library.id : sync.libraryFor(id);
+    const state = libraries.length > 1 ? JSON.stringify([now, libraries.map((l) => [l.id, l.name])]) : "";
+    if (el.dataset.state === state) return;
+    el.dataset.state = state;
+    el.empty();
+    if (!state) return;
+    el.createSpan({ cls: "raf-label-name", text: "Add to" });
+    const select = el.createEl("select", { cls: "dropdown", attr: { "aria-label": `Library for ${this.name(id)}` } });
+    for (const l of libraries) select.createEl("option", { value: l.id, text: l.name });
+    select.value = now;
+    select.addEventListener("change", () => (mine ? this.plugin.choose(select.value) : sync.setLibraryFor(id, select.value)));
   }
 
   private drawScan(list: HTMLElement, s: Scan): HTMLElement {
@@ -169,7 +189,7 @@ export class HubView extends ItemView {
     setIcon(row.createSpan("raf-hub-icon"), ICON[s.state]);
     const text = row.createDiv("raf-hub-scan-text");
     text.createDiv({ cls: "raf-hub-scan-title", text: s.title ?? s.code });
-    text.createDiv({ cls: "raf-hub-hint", text: [s.copies ? `Duplicate: now ${s.copies} copies` : WORD[s.state], labelText(s.labels)].filter(Boolean).join(" · ") });
+    text.createDiv({ cls: "raf-hub-hint", text: [s.copies ? `Duplicate: now ${s.copies} copies` : WORD[s.state], this.plugin.libraries.length > 1 ? this.plugin.libraryById(s.lib)?.name : "", labelText(s.labels)].filter(Boolean).join(" · ") });
     row.createSpan({ cls: "raf-hub-hint", text: new Date(s.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
     const file = s.path ? this.app.vault.getFileByPath(s.path) : null;
     if (file) {
@@ -180,7 +200,7 @@ export class HubView extends ItemView {
         more.addEventListener("click", (e) => {
           e.stopPropagation();
           more.disabled = true;
-          void this.plugin.library.addCopy(file, 1, s.labels).then((n) => {
+          void this.plugin.libraryOf(file).addCopy(file, 1, s.labels).then((n) => {
             s.copies = n;
             this.plugin.sync.trigger("change");
           });
@@ -206,8 +226,14 @@ export class HubView extends ItemView {
       const buttons = row.createDiv("raf-hub-fix");
       const button = (text: string, run: () => void) => buttons.createEl("button", { text }).addEventListener("click", run);
       button("Try again", () => this.retry(s));
-      button("Search by name", () => this.plugin.openSearch("", s.code));
-      button("Add it yourself", () => this.plugin.openForm(withCode({ source: "", kind: toIsbn13(s.code) ? "book" : "movie" }, s.code)));
+      button("Search by name", () => {
+        this.plugin.choose(s.lib);
+        this.plugin.openSearch("", s.code);
+      });
+      button("Add it yourself", () => {
+        this.plugin.choose(s.lib);
+        this.plugin.openForm(withCode({ source: "", kind: toIsbn13(s.code) ? "book" : "movie" }, s.code));
+      });
       button("Dismiss", () => {
         sync.scans.remove(s);
         sync.trigger("change");
@@ -216,6 +242,6 @@ export class HubView extends ItemView {
   }
 
   private retry(s: Scan): void {
-    void this.plugin.sync.add(s.by, s.code, s.labels, s);
+    void this.plugin.sync.add(s.by, s.code, s.labels, { scan: s });
   }
 }

@@ -7,6 +7,7 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 - **Barcode scanner** in Obsidian, for barcodes on a background of any colour. A switch ignores QR codes.
 - **A shelf** with books, DVD, Blu-ray and 4K cases, CDs, vinyl and cassettes. Special editions and albums with several discs come in a bigger case.
 - **Every item is a note**, made from a template that you can change. The shelf is a view for Obsidian's own Bases, so you can filter, sort and group it, or show it as a table.
+- **Several libraries** that never mix, for example one for each person, or a wish list. The scanner has a drop-down to choose where a scan goes.
 - **Search** what you have by title, name, ISBN, barcode, shelf or anything else you wrote, even with typing mistakes.
 - **Duplicates** are always marked. Count several copies of the same thing if you want to.
 - **Many sources at once.** You decide which one ranks higher.
@@ -67,6 +68,18 @@ This block shows the cover, status, progress and rating. Leave out what you don'
 show: cover, status, progress, rating
 ```
 ````
+
+## Several libraries
+
+Add one under **Libraries** in the settings, or with the command **New library**. Each library has its own folder, shelf, templates, search and duplicates. The same book can be in two libraries without being a duplicate.
+
+- **Switch** with the name at the top of the shelf, or with the command **Open another library**.
+- **Scan** into the one you want with the drop-down at the top of the scanner. When a phone scans for another device, the drop-down shows the libraries of that device. The hub has the same drop-down for every scanner.
+- **Sync** works for each library by itself, between devices that have it. Raf tells you when another device has one that you don't, and you can add it in the settings. A library can also stay on one device: turn off **Sync with other devices**.
+
+Commands, imports and exports use the library that you looked at last, and their windows let you change it. Removing a library in the settings never deletes its notes.
+
+Every device needs Raf 1.4 for this. Older versions keep syncing the first library.
 
 ## Search and duplicates
 

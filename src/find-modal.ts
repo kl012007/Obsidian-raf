@@ -4,6 +4,8 @@ import type { Entry } from "./export";
 import { Doc, Duplicate, duplicates, find, toDoc } from "./find";
 import { draw, itemOf } from "./item";
 import { copiesOf, Kind, KIND, KINDS } from "./kinds";
+import type { Library } from "./library";
+import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
 
 const MOST = 80;
@@ -29,6 +31,7 @@ export class FindModal extends Modal {
   private list!: HTMLElement;
   private foot!: HTMLElement;
   private active = 0;
+  private library!: Library;
 
   /** `only` starts with just the duplicates. */
   constructor(private plugin: RafPlugin, only = false) {
@@ -38,8 +41,16 @@ export class FindModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("raf-find");
-    this.setTitle("Search your library");
     const { library } = this.plugin;
+    this.library = library;
+    this.setTitle("Search your library");
+    libraryPicker(this.contentEl, this.plugin, () => {
+      const query = this.input.value;
+      this.contentEl.empty();
+      this.onOpen();
+      this.input.value = query;
+      this.show();
+    });
     const entries = library.entries();
     this.docs = entries.map(toDoc);
     this.doubles = duplicates(entries);
@@ -71,7 +82,7 @@ export class FindModal extends Modal {
         doc.entry.text = text;
         doc.text = fold(text);
         if (n % 200 === 199) await new Promise((r) => window.setTimeout(r, 0));
-        if (!this.contentEl.isConnected) return;
+        if (!this.contentEl.isConnected || this.library !== library) return;
       }
       if (this.input.value.trim()) this.show();
     })();
@@ -137,7 +148,7 @@ export class FindModal extends Modal {
   private row(entry: Entry, snippet?: string): void {
     const file = this.app.vault.getFileByPath(entry.path);
     if (!file) return;
-    const item = itemOf(this.plugin.library, file);
+    const item = itemOf(this.library, file);
     const row = this.list.createEl("button", { cls: "raf-search-hit" });
     draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1 });
     const text = row.createDiv("raf-search-text");
@@ -165,12 +176,12 @@ export class DuplicateModal extends Modal {
   }
 
   onOpen(): void {
-    const { library } = this.plugin;
+    const library = this.plugin.libraryOf(this.file);
     const item = itemOf(library, this.file);
     const props = library.props(this.file) ?? {};
     const copies = copiesOf(props);
     this.modalEl.addClass("raf-find");
-    this.setTitle("You have this already");
+    this.setTitle(this.plugin.libraries.length > 1 ? `Already in ${library.name}` : "You have this already");
     const row = this.contentEl.createDiv("raf-double");
     draw(row.createDiv("raf-item"), { ...item, read: 0, copies: 1 });
     const text = row.createDiv("raf-search-text");

@@ -4,6 +4,7 @@ import { DuplicateModal } from "./find-modal";
 import { kindTabs } from "./form";
 import { Kind, KIND } from "./kinds";
 import { lookupCode, SearchHit, searchText, SourceReport } from "./lookup";
+import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
 
 /** Finds a book, film or album by name or code. */
@@ -19,6 +20,12 @@ export class SearchModal extends Modal {
   onOpen(): void {
     this.modalEl.addClass("raf-search");
     this.setTitle("Add to your shelf");
+    libraryPicker(this.contentEl, this.plugin, () => {
+      this.query = input.value.trim();
+      this.template = undefined;
+      this.onClose();
+      this.onOpen();
+    }, "Add to");
     kindTabs(this.contentEl, this.kind, (k) => {
       this.kind = k;
       this.plugin.lastKind = k;
@@ -38,7 +45,7 @@ export class SearchModal extends Modal {
       input.placeholder = `Title, ${KIND[this.kind].creatorLabel.toLowerCase()} or ${this.kind === "book" ? "ISBN" : "barcode"}`;
       template.clear().addDropdown((d) => {
         names.forEach((n) => d.addOption(n, n));
-        d.setValue(this.plugin.settings.templates[this.kind]).onChange((v) => (this.template = v));
+        d.setValue(this.plugin.library.templateFor(this.kind)).onChange((v) => (this.template = v));
       });
     };
     this.onKind();

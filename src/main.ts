@@ -7,7 +7,9 @@ import { FormModal } from "./form";
 import { HUB, HubView } from "./hub";
 import { ImportModal } from "./import-modal";
 import type { Kind } from "./kinds";
+import { MAIN } from "./libraries";
 import { bookId, Library } from "./library";
+import { LibraryModal, SwitchModal } from "./library-modal";
 import type { LookupOptions } from "./lookup";
 import { ScanModal } from "./scanner";
 import { SearchModal } from "./search";
@@ -18,16 +20,19 @@ import { Sync } from "./sync";
 
 export default class RafPlugin extends Plugin {
   settings!: RafSettings;
-  library!: Library;
+  /** Everything in one library stays out of the others. The first is always there. */
+  libraries: Library[] = [];
+  /** The one of the first library, which also takes care of scanning. */
   sync!: Sync;
+  /** By library id, the first library's included. */
+  private syncs = new Map<string, Sync>();
   /** What was last searched for, so the search window starts there. */
   lastKind: Kind = "book";
   private scanner: ScanModal | null = null;
 
   async onload(): Promise<void> {
     this.settings = readSettings(await this.loadData());
-    this.library = new Library(this.app, () => this.settings, () => this.lookupOptions());
-    this.sync = new Sync(this.app, this);
+    this.arrange();
 
     const bases = this.registerBasesView(SHELF, {
       name: "Shelf",
@@ -50,6 +55,16 @@ export default class RafPlugin extends Plugin {
 
     this.addRibbonIcon("library", "Open your library", () => void this.openLibrary());
     this.addCommand({ id: "open", name: "Open library", callback: () => void this.openLibrary() });
+    this.addCommand({
+      id: "switch",
+      name: "Open another library",
+      checkCallback: (checking) => {
+        if (this.libraries.length < 2) return false;
+        if (!checking) new SwitchModal(this).open();
+        return true;
+      },
+    });
+    this.addCommand({ id: "new-library", name: "New library", callback: () => this.newLibrary() });
     this.addCommand({ id: "find", name: "Search your library", callback: () => this.openFind() });
     this.addCommand({ id: "duplicates", name: "Show duplicates", callback: () => this.openFind(true) });
     this.addCommand({ id: "scan", name: "Scan a barcode", callback: () => this.openScanner() });
@@ -68,52 +83,118 @@ export default class RafPlugin extends Plugin {
         return true;
       },
     });
-    this.addCommand({ id: "sync", name: "Sync now", callback: () => this.sync.syncNow() });
+    this.addCommand({ id: "sync", name: "Sync now", callback: () => this.syncNow() });
     this.addBookCommand("refresh", "Fill in this note's missing details", (file) => void this.refresh(file));
     this.addBookCommand("edit", "Edit this note's details and cover", (file) => this.openForm(file));
     this.addBookCommand("template", "Add a template to this note", (file) =>
-      new TemplateModal(this, (name) => void this.library.useTemplate(file, name)).open()
+      new TemplateModal(this, (name) => void this.libraryOf(file).useTemplate(file, name), this.libraryOf(file)).open()
     );
     this.tidy();
     this.register(() => document.body.removeClass("raf-tidy-pages"));
     this.addSettingTab(new RafSettingTab(this.app, this));
 
     this.app.workspace.onLayoutReady(() => {
-      this.sync.attach();
+      this.syncs.forEach((s) => s.attach());
       const { vault, metadataCache } = this.app;
       this.registerEvent(metadataCache.on("changed", (file) => {
-        if (!this.library.owns(file)) return;
-        this.library.changed();
-        this.sync.bookChanged(file);
+        const library = this.owner(file);
+        if (!library) return;
+        library.changed();
+        this.syncs.get(library.id)?.bookChanged(file);
       }));
       this.registerEvent(metadataCache.on("deleted", (file, before) => {
-        if (!this.library.owns(file)) return;
-        this.library.changed();
+        const library = this.owner(file);
+        if (!library) return;
+        library.changed();
         const id = bookId(before?.frontmatter);
-        if (id && !this.library.books().has(id)) this.sync.bookDeleted(id);
+        if (id && !library.books().has(id)) this.syncs.get(library.id)?.bookDeleted(id);
       }));
       this.registerEvent(vault.on("rename", (file) => {
-        this.library.changed();
-        if (!(file instanceof TFile)) return;
-        if (this.library.owns(file)) this.sync.bookChanged(file);
-        else this.sync.bookLeft(file);
+        for (const library of this.libraries) {
+          library.changed();
+          if (!(file instanceof TFile)) continue;
+          const sync = this.syncs.get(library.id);
+          if (library.owns(file)) sync?.bookChanged(file);
+          else sync?.bookLeft(file);
+        }
+      }));
+      // Whatever is looked at decides where the commands work.
+      this.registerEvent(this.app.workspace.on("file-open", (file) => {
+        const library = file && this.libraries.find((l) => l.contains(file));
+        if (library) this.choose(library.id);
       }));
     });
     // "lan-link:ready" is LAN Link's own event, so it isn't in Obsidian's types.
-    this.registerEvent((this.app.workspace.on as (name: string, cb: () => void) => ReturnType<typeof this.app.workspace.on>)("lan-link:ready", () => this.sync.attach()));
+    this.registerEvent((this.app.workspace.on as (name: string, cb: () => void) => ReturnType<typeof this.app.workspace.on>)("lan-link:ready", () => this.syncs.forEach((s) => s.attach())));
   }
 
   onunload(): void {
     this.scanner?.close();
-    this.sync.flush();
-    this.sync.detach();
+    for (const sync of this.syncs.values()) {
+      sync.flush();
+      sync.detach();
+    }
   }
 
   async save(change: Partial<RafSettings>): Promise<void> {
     Object.assign(this.settings, change);
-    if (change.folder) this.library.changed();
+    if (change.libraries) this.arrange(true);
     this.tidy();
     await this.saveData(this.settings);
+  }
+
+  /** Makes the libraries as the settings say. The ones that stay keep their state. */
+  private arrange(running = false): void {
+    const before = this.libraries;
+    this.libraries = this.settings.libraries.map((l) => {
+      const { id } = l;
+      // Work that is still going on when it is removed ends where it began.
+      let last = l;
+      const config = () => (last = this.settings.libraries.find((x) => x.id === id) ?? last);
+      return before.find((x) => x.id === id) ?? new Library(this.app, () => this.settings, () => this.lookupOptions(), config, id);
+    });
+    for (const library of this.libraries) {
+      library.changed();
+      if (this.syncs.has(library.id)) continue;
+      const sync = new Sync(this.app, this, library);
+      this.syncs.set(library.id, sync);
+      if (running) sync.attach();
+    }
+    for (const [id, sync] of this.syncs) {
+      if (this.libraryById(id)) continue;
+      sync.forget();
+      this.syncs.delete(id);
+    }
+    this.sync = this.syncs.get(MAIN) as Sync;
+    if (running) this.sync.librariesChanged();
+  }
+
+  /** The library in use: what was looked at or chosen last on this device. */
+  get library(): Library {
+    return this.libraryById(this.app.loadLocalStorage("raf-library") as string) ?? this.libraries[0];
+  }
+  choose(id: string): void {
+    if (id === this.library.id || !this.libraryById(id)) return;
+    this.app.saveLocalStorage("raf-library", id);
+    this.sync.trigger("change");
+  }
+  libraryById(id: string): Library | undefined {
+    return this.libraries.find((l) => l.id === id);
+  }
+  private owner(file: TFile): Library | undefined {
+    return this.libraries.find((l) => l.owns(file));
+  }
+  libraryOf(file: TFile): Library {
+    return this.owner(file) ?? this.library;
+  }
+
+  newLibrary(): void {
+    new LibraryModal(this, null, () => void this.openLibrary()).open();
+  }
+
+  syncNow(): void {
+    if (this.sync.ready.length) for (const sync of this.syncs.values()) sync.ready.length && sync.syncNow();
+    else this.sync.syncNow(); // says what is missing
   }
 
   private tidy(): void {
@@ -136,16 +217,17 @@ export default class RafPlugin extends Plugin {
       name,
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
-        if (!file || !this.library.owns(file) || !bookId(this.library.props(file))) return false;
+        if (!file || !bookId(this.owner(file)?.props(file))) return false;
         if (!checking) run(file);
         return true;
       },
     });
   }
 
-  async openLibrary(): Promise<void> {
-    await this.library.setUp();
-    const file = this.app.vault.getFileByPath(this.library.basePath);
+  async openLibrary(library = this.library): Promise<void> {
+    this.choose(library.id);
+    await library.setUp();
+    const file = this.app.vault.getFileByPath(library.basePath);
     if (!file) return;
     const open = this.app.workspace.getLeavesOfType("bases").find((l) => l.getViewState().state?.file === file.path); // also tabs that aren't loaded yet
     if (open) await this.app.workspace.revealLeaf(open);
@@ -212,7 +294,7 @@ export default class RafPlugin extends Plugin {
   private async refresh(file: TFile): Promise<void> {
     const busy = new Notice("Looking it up…", 0);
     try {
-      const n = await this.library.refresh(file);
+      const n = await this.libraryOf(file).refresh(file);
       new Notice(n ? `Filled in ${n} detail${n > 1 ? "s" : ""}` : "Nothing was missing that a source knows");
     } catch (e) {
       new Notice((e as Error).message);
@@ -223,12 +305,12 @@ export default class RafPlugin extends Plugin {
 }
 
 class TemplateModal extends FuzzySuggestModal<string> {
-  constructor(private plugin: RafPlugin, private done: (name: string) => void) {
+  constructor(plugin: RafPlugin, private done: (name: string) => void, private library: Library) {
     super(plugin.app);
     this.setPlaceholder("Adds the template's missing sections. Nothing you wrote is changed.");
   }
   getItems(): string[] {
-    return this.plugin.library.templateNames();
+    return this.library.templateNames();
   }
   getItemText(name: string): string {
     return name;

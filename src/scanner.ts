@@ -37,6 +37,7 @@ export class ScanModal extends Modal {
     this.modalEl.addClass("raf-scan");
     this.setTitle("Scan a barcode");
 
+    const into = this.contentEl.createDiv();
     this.frame = this.contentEl.createDiv("raf-scan-frame");
     const video = this.frame.createEl("video");
     this.frame.createDiv("raf-scan-line");
@@ -63,6 +64,7 @@ export class ScanModal extends Modal {
     this.labels = new LabelEditor(labels, { get: () => sync.labelsOf(sync.me).list, set: (list) => sync.setLabels(sync.me, list) });
     const targets = this.contentEl.createDiv();
     const choose = () => {
+      this.pickLibrary(into);
       targets.empty();
       if (sync.away) targets.createDiv({ cls: "raf-scan-away", text: `Not connected to ${sync.away}. Until it is, what you scan is added here.` });
       for (const peer of sync.ready) {
@@ -75,7 +77,7 @@ export class ScanModal extends Modal {
     let shown: string | null = null;
     this.changes = sync.on("change", () => {
       this.labels?.update();
-      const now = sync.ready.map((p) => p.link + p.name + (sync.target === p)).join();
+      const now = JSON.stringify([sync.ready.map((p) => [p.link, p.name, sync.target === p, p.libraries]), this.plugin.libraries.map((l) => l.name), this.plugin.library.id, sync.labelsOf(sync.me).lib]);
       if (now !== shown) choose();
       shown = now;
     });
@@ -100,6 +102,21 @@ export class ScanModal extends Modal {
       .addButton((b) => b.setButtonText("Add").onClick(submit));
 
     void this.start(video, button);
+  }
+
+  /** Where the scans go: one of the libraries here, or of the device this one scans for. */
+  private pickLibrary(el: HTMLElement): void {
+    const { plugin } = this;
+    const { sync } = plugin;
+    const { target } = sync;
+    el.empty();
+    const list = target ? target.libraries : plugin.libraries;
+    // Also with a single one there, so that it is clear where a scan goes.
+    if (!list.length || (list.length < 2 && plugin.libraries.length < 2)) return;
+    new Setting(el).setName(target ? `Add to, on ${target.name}` : "Add to").setClass("raf-library-pick").addDropdown((d) => {
+      for (const l of list) d.addOption(l.id, l.name);
+      d.setValue(target ? sync.libraryFor(sync.me, list) : plugin.library.id).onChange((id) => (target ? sync.setLibraryFor(sync.me, id) : plugin.choose(id)));
+    });
   }
 
   onClose(): void {
@@ -190,7 +207,8 @@ export class ScanModal extends Modal {
     const result = await this.plugin.sync.scan(code, another);
     row.removeClass("is-busy");
     row.addClass(`is-${result.state}`);
-    const said = result.message ?? (result.copies ? `Duplicate: now ${result.copies} copies` : STATE_TEXT[result.state]);
+    const where = !target && result.file && this.plugin.libraries.length > 1 ? ` · ${this.plugin.libraryOf(result.file).name}` : "";
+    const said = result.message ?? (result.copies ? `Duplicate: now ${result.copies} copies` : STATE_TEXT[result.state]) + where;
     title.setText(result.title ?? code);
     state.setText(said);
     if (this.done && !result.file) new Notice(`${result.title ?? code}: ${said}`);
@@ -215,7 +233,7 @@ export class ScanModal extends Modal {
         e.stopPropagation();
         more.remove();
         if (!result.copies) return void this.found(code, true);
-        if (file) void this.plugin.library.addCopy(file, -1).then((n) => state.setText(n > 1 ? `Duplicate: ${n} copies` : "1 copy"));
+        if (file) void this.plugin.libraryOf(file).addCopy(file, -1).then((n) => state.setText(n > 1 ? `Duplicate: ${n} copies` : "1 copy"));
       });
     } else if (result.state === "missing") {
       const search = row.createEl("button", { text: "Search by name" });

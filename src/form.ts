@@ -5,6 +5,7 @@ import { shrink } from "./decode";
 import { draw, lookOf } from "./item";
 import { isBig, Kind, KIND, KINDS } from "./kinds";
 import type { Picture } from "./library";
+import { libraryPicker } from "./library-modal";
 import type RafPlugin from "./main";
 
 export function kindTabs(parent: HTMLElement, current: Kind, pick: (k: Kind) => void): void {
@@ -30,9 +31,9 @@ export class FormModal extends Modal {
   constructor(private plugin: RafPlugin, private from: TFile | BookData) {
     super(plugin.app);
     const file = from instanceof TFile ? from : null;
-    this.book = from instanceof TFile ? plugin.library.read(from) : { kind: "book", ...from };
+    this.book = from instanceof TFile ? plugin.libraryOf(from).read(from) : { kind: "book", ...from };
     this.code = this.book.isbn ?? this.book.barcode ?? "";
-    this.shown = file ? plugin.library.coverSrc(file) : (this.book.cover ?? null);
+    this.shown = file ? plugin.libraryOf(file).coverSrc(file) : (this.book.cover ?? null);
   }
 
   private get kind(): Kind {
@@ -66,6 +67,7 @@ export class FormModal extends Modal {
     const info = KIND[kind];
     el.empty();
     if (!(this.from instanceof TFile)) {
+      libraryPicker(el, this.plugin, () => {}, "Add to");
       kindTabs(el, kind, (k) => {
         this.book = { ...b, kind: k, format: undefined };
         this.drawForm();
@@ -166,7 +168,7 @@ export class FormModal extends Modal {
     const code = this.code ? toCode(this.code) : null;
     if (!this.book.title) return void new Notice("Give it a title first.");
     if (this.code && !code) return void new Notice("That isn't a complete code. Check the digits, or leave it empty.");
-    const { library } = this.plugin;
+    const library = this.from instanceof TFile ? this.plugin.libraryOf(this.from) : this.plugin.library;
     const book = code ? withCode({ ...this.book, isbn: undefined }, code) : { ...this.book, isbn: undefined, barcode: undefined };
     button.disabled = true;
     try {

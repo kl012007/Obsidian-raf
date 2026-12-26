@@ -29,7 +29,7 @@ export class BookCard extends MarkdownRenderChild {
   }
 
   private draw(): void {
-    const { library } = this.plugin;
+    const library = this.plugin.libraryOf(this.file);
     const p = library.props(this.file) ?? {};
     const i = itemOf(library, this.file);
     const now = JSON.stringify([p, i.cover]);
