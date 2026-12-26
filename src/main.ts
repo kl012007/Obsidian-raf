@@ -4,6 +4,7 @@ import { BookData, toIsbn13 } from "./book";
 import { ExportModal, SavedExportModal } from "./export-modal";
 import { FormModal } from "./form";
 import { HUB, HubView } from "./hub";
+import { ImportModal } from "./import-modal";
 import type { Kind } from "./kinds";
 import { bookId, Library } from "./library";
 import type { LookupOptions } from "./lookup";
@@ -53,6 +54,7 @@ export default class RafPlugin extends Plugin {
     this.addCommand({ id: "add-by-hand", name: "Add something yourself", callback: () => this.openForm({ source: "", kind: this.lastKind }) });
     this.addCommand({ id: "scan-remote", name: "Open the scanner on connected devices", callback: () => this.sync.askForScanner() });
     this.addCommand({ id: "hub", name: "Open scan hub", callback: () => void this.openHub() });
+    this.addCommand({ id: "import", name: "Import a list", callback: () => this.openImport() });
     this.addCommand({ id: "export", name: "Export the library", callback: () => this.openExport() });
     this.addCommand({
       id: "export-saved",
@@ -173,6 +175,10 @@ export default class RafPlugin extends Plugin {
   /** `shown` is what the shelf shows, if it was opened from there. */
   openExport(shown?: TFile[]): void {
     new ExportModal(this, shown).open();
+  }
+
+  openImport(): void {
+    new ImportModal(this).open();
   }
 
   openForm(from: TFile | BookData): void {

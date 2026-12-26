@@ -19,3 +19,21 @@ export function unique(names: string[], taken: string[] = []): string[] {
 }
 
 export const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+/** A table from a file, where a cell can still be anything. */
+export interface Sheet {
+  name: string;
+  columns: string[];
+  rows: unknown[][];
+}
+
+/** Excel in Turkey saves CSV in an older encoding, where ş and ğ would come out wrong. */
+export function readText(data: Uint8Array): string {
+  if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder("utf-16le").decode(data);
+  if (data[0] === 0xfe && data[1] === 0xff) return new TextDecoder("utf-16be").decode(data);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return new TextDecoder("windows-1254").decode(data);
+  }
+}

@@ -1061,3 +1061,27 @@ div.raf-search-hit.is-loading {
 .modal .raf-export-foot button { width: auto; min-width: 9em; }
 .raf-export-path { overflow-wrap: anywhere; }
 .raf-export-done { border-top: 0; }
+
+/* Importing */
+.modal button.raf-import-choose { gap: var(--size-4-2); width: 100%; height: 44px; margin-bottom: var(--size-4-2); }
+.raf-import-choose span { display: flex; }
+.raf-import-paste { width: 100%; min-height: 110px; resize: vertical; }
+.raf-export-foot { gap: var(--size-4-2); }
+.modal .raf-export-foot button { min-width: 6em; }
+.raf-import-sheet .setting-item-name { font-weight: var(--font-semibold); }
+.raf-import-preview {
+  display: grid;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-3);
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+.raf-import-columns { margin: var(--size-4-3) 0; }
+.raf-import-columns summary { color: var(--text-muted); font-size: var(--font-ui-small); }
+.raf-import-columns .setting-item-info { min-width: 0; overflow-wrap: anywhere; }
+.raf-import-columns select { max-width: 13em; }
+.raf-import-warning { color: var(--text-warning); font-size: var(--font-ui-small); }
+.raf-import-bar { width: 100%; }
+.raf-import-missing > div { display: flex; align-items: center; gap: var(--size-4-2); min-height: 36px; }
+.raf-import-missing > div > :first-child { flex: 1; overflow-wrap: anywhere; }

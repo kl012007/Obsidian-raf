@@ -76,8 +76,8 @@ export function packaging(text: string): { format?: string; discs?: number; edit
   const name = strip(text);
   const rest = name && text.includes(name) ? text.replace(name, " ") : text;
   const format = [
-    [/\b4k\b|\buhd\b|ultra hd/i, "4K UHD"], [/blu-?ray/i, "Blu-ray"], [/(?:\b|\d)dvds?\b/i, "DVD"],
-    [/\bvinyl\b|\bplak\b|(?:\b|\d)lps?\b/i, "Vinyl"], [/\bcassette\b|\bkaset\b/i, "Cassette"], [/(?:\b|\d)cds?\b/i, "CD"],
+    [/\b4k\b|\buhd\b|ultra hd/i, "4K UHD"], [/blu-?ray/i, "Blu-ray"], [/(?:\b|\dx?)dvds?\b/i, "DVD"],
+    [/\bvinyl\b|\bplak\b|(?:\b|\dx?)lps?\b/i, "Vinyl"], [/\bcassette\b|\bkaset\b/i, "Cassette"], [/(?:\b|\dx?)cds?\b/i, "CD"],
   ].find(([re]) => (re as RegExp).test(rest))?.[1] as string | undefined;
   const count = rest.match(new RegExp(`\\b(?:${COUNT})\\b|[([]\\s*\\d{1,2} ?x? ?(?:cd|dvd|lp)\\b`, "i"))?.[0].toLowerCase() ?? "";
   const word = WORDS.findIndex((w) => count.startsWith(w));

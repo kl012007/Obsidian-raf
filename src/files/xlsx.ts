@@ -1,5 +1,5 @@
-import { strToU8, zipSync } from "fflate";
-import type { Cell, Table } from "./table";
+import { strFromU8, strToU8, zipSync } from "fflate";
+import type { Cell, Sheet, Table } from "./table";
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -65,3 +65,50 @@ const escape = (s: string): string =>
     .replace(/_x[0-9a-f]{4}_/gi, "_x005F$&") // Excel would read these as a character's number
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Reads the sheets of a workbook that was unzipped already. */
+export function readXlsx(files: Record<string, Uint8Array>): Sheet[] {
+  // Some apps write <x:row> for <row>.
+  const xml = (path: string) => (files[path] ? new DOMParser().parseFromString(strFromU8(files[path]).replace(/^\ufeff/, "").replace(/<(\/?)\w+:/g, "<$1"), "application/xml") : null);
+  const all = (from: Document | Element | null | undefined, name: string) => (from ? Array.from(from.getElementsByTagName(name)) : []);
+  const book = xml("xl/workbook.xml");
+  if (!book) throw new Error("This isn't an Excel workbook");
+  const target = new Map(all(xml("xl/_rels/workbook.xml.rels"), "Relationship").map((r) => [r.getAttribute("Id"), r.getAttribute("Target") ?? ""]));
+  // Without the small letters above some Japanese words, which are kept in <rPh>.
+  const textOf = (el: Element) => all(el, "t").filter((t) => t.parentElement?.localName !== "rPh").map((t) => t.textContent ?? "").join("").replace(/_x([0-9a-f]{4})_/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+  const shared = all(xml("xl/sharedStrings.xml"), "si").map(textOf);
+  const styles = xml("xl/styles.xml");
+  const custom = new Map(all(styles, "numFmt").map((f) => [f.getAttribute("numFmtId"), f.getAttribute("formatCode") ?? ""]));
+  const isDay = all(all(styles, "cellXfs")[0], "xf").map((x) => {
+    const id = x.getAttribute("numFmtId") ?? "0";
+    return custom.has(id) ? /[dy]/i.test((custom.get(id) ?? "").replace(/"[^"]*"|\[[^\]]*\]|\\./g, "")) : [14, 15, 16, 17, 22].includes(Number(id));
+  });
+  // Old files from a Mac count from 1904.
+  const later = ["1", "true"].includes(all(book, "workbookPr")[0]?.getAttribute("date1904") ?? "") ? 1462 : 0;
+
+  return all(book, "sheet").flatMap((s): Sheet[] => {
+    const id = Array.from(s.attributes).find((a) => a.localName === "id" || a.name.endsWith(":id"))?.value ?? "";
+    const path = (target.get(id) ?? "").replace(/^\/?(xl\/)?/, "xl/");
+    const rows = all(xml(path), "row").map((row) => {
+      const cells: unknown[] = [];
+      for (const c of all(row, "c")) {
+        const at = c.getAttribute("r")?.match(/^[A-Z]+/)?.[0];
+        const x = at ? [...at].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0) - 1 : cells.length;
+        const value = all(c, "v")[0]?.textContent ?? "";
+        const type = c.getAttribute("t");
+        if (x > 500) continue;
+        if (type === "s") cells[x] = shared[Number(value)];
+        else if (type === "inlineStr") cells[x] = textOf(c);
+        else if (type === "b") cells[x] = value === "1";
+        else if (type === "e" || !value) cells[x] = null;
+        else if (type === "str" || type === "d") cells[x] = value;
+        else if (isDay[Number(c.getAttribute("s"))] && Number(value) > 60) cells[x] = new Date((Math.floor(Number(value)) + later - 25569) * 86_400_000).toISOString().slice(0, 10);
+        else cells[x] = Number(value);
+      }
+      return Array.from(cells, (c) => c ?? null);
+    });
+    const filled = rows.filter((r) => r.some((c) => c !== null && c !== ""));
+    const head = filled.shift();
+    return head ? [{ name: s.getAttribute("name") ?? "", columns: head.map((h, i) => String(h ?? "").trim() || `Column ${i + 1}`), rows: filled }] : [];
+  });
+}

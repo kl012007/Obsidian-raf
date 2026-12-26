@@ -9,6 +9,7 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 - **Every item is a note**, made from a template that you can change. The shelf is a view for Obsidian's own Bases, so you can filter, sort and group it, or show it as a table.
 - **Many sources at once.** You decide which one ranks higher.
 - **Your own covers and details** for things that no source knows.
+- **Import** from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs, LibraryThing, spreadsheets, databases and other vaults.
 - **Export** to Excel, SQLite, CSV, JSON and more, with only what you choose.
 - **Sync and scan with other devices** over Wi-Fi, with [LAN Link](https://github.com/kl012007/obsidian-lan-link). No account or server.
 
@@ -65,9 +66,21 @@ show: cover, status, progress, rating
 ```
 ````
 
+## Import
+
+Tap the button with two arrows on the shelf, or use the command **Import a list**. Then choose a file or paste a list of ISBNs, barcodes or titles.
+
+- **Files:** Excel (`.xlsx`), CSV, SQLite, JSON, and zips with notes or covers. Everything that Raf exports can be imported again, except web pages and Markdown tables.
+- **Other apps:** the files that Goodreads, StoryGraph, Letterboxd (the whole zip), IMDb, Discogs and LibraryThing let you download work as they are, with your ratings, dates and reviews.
+- **Your own lists:** Raf recognises the names of columns in English and Turkish. You can change what each column becomes, or keep it as a property of its own.
+
+You see what is in the file before anything changes. Sources can add covers and missing details for everything with an ISBN or barcode. For what you have already, choose between filling in what's missing, letting the file win, and leaving it alone. What you wrote in a note always stays. **Undo** moves everything that was added to the trash.
+
+Old Excel files (`.xls`) have to be saved as `.xlsx` or `.csv` first.
+
 ## Export
 
-Tap the download button on the shelf, or use the command **Export the library**. The file goes to `Library/Exports`.
+Tap the button with two arrows on the shelf, or use the command **Export the library**. The file goes to `Library/Exports`.
 
 | Format | Good for |
 | --- | --- |
@@ -134,7 +147,7 @@ Bump `version` in `manifest.json` (and add it to `versions.json`), then push to 
 ## Thanks
 
 - [Kitap](https://github.com/m24ih/obsidian-kitap) (MIT) worked out how to read D&R and Kitapyurdu.
-- [fflate](https://github.com/101arrowz/fflate) (MIT) packs Excel files and zips.
+- [fflate](https://github.com/101arrowz/fflate) (MIT) packs and unpacks Excel files and zips.
 - [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT) reads the barcodes.
 - Movie data from [TMDB](https://www.themoviedb.org), if you add a key. This product uses the TMDB API but is not endorsed or certified by TMDB.
 

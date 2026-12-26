@@ -82,7 +82,7 @@ export class ShelfView extends BasesView {
       return n && `${n} ${(n === 1 ? KIND[k].one : k === "music" ? "albums" : KIND[k].many).toLowerCase()}`;
     });
     head.createDiv({ cls: "raf-total", text: totals.filter(Boolean).join(" · ") });
-    const button = (icon: string, label: string, run: () => void, cls = "") => {
+    const button = (icon: string, label: string, run: (e: MouseEvent) => void, cls = "") => {
       const b = head.createEl("button", { cls: `clickable-icon ${cls}`, attr: { "aria-label": label } });
       setIcon(b, icon);
       b.addEventListener("click", run);
@@ -91,7 +91,12 @@ export class ShelfView extends BasesView {
       this.config.set("look", spines ? "covers" : "spines");
       this.onDataUpdated();
     });
-    button("download", "Export", () => this.plugin.openExport(all.map((i) => i.file)));
+    button("arrow-down-up", "Import or export", (e) => {
+      const menu = new Menu();
+      menu.addItem((m) => m.setTitle("Import a list").setIcon("download").onClick(() => this.plugin.openImport()));
+      menu.addItem((m) => m.setTitle("Export").setIcon("upload").onClick(() => this.plugin.openExport(all.map((i) => i.file))));
+      menu.showAtMouseEvent(e);
+    });
     button("radio-tower", "Scan hub", () => void this.plugin.openHub());
     button("search", "Add by name", () => this.plugin.openSearch());
     button("scan-barcode", "Scan a barcode", () => this.plugin.openScanner(), "raf-main");
@@ -105,6 +110,8 @@ export class ShelfView extends BasesView {
     scan.addEventListener("click", () => this.plugin.openScanner());
     const search = box.createEl("button", { text: "Find by name" });
     search.addEventListener("click", () => this.plugin.openSearch());
+    const list = box.createEl("button", { text: "Import a list" });
+    list.addEventListener("click", () => this.plugin.openImport());
   }
 
   private item(row: HTMLElement, i: Item, cls: string): HTMLElement {

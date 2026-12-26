@@ -1,6 +1,6 @@
-import { Cell, Table, unique, utf8 } from "./table";
+import { Cell, Sheet, Table, unique, utf8 } from "./table";
 
-// Writes the SQLite file format itself (https://www.sqlite.org/fileformat2.html).
+// Writes and reads the SQLite file format itself (https://www.sqlite.org/fileformat2.html).
 // The real SQLite would make the plugin twice as big, and only these few parts of it are needed.
 
 const PAGE = 4096;
@@ -172,4 +172,136 @@ function join(parts: Uint8Array[]): Uint8Array {
     at += p.length;
   }
   return out;
+}
+
+/** The tables of a database, up to `most` rows of each. */
+export function readSqlite(file: Uint8Array, most = 50_000): Sheet[] {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  if (new TextDecoder().decode(file.subarray(0, 15)) !== "SQLite format 3") throw new Error("This isn't a SQLite database");
+  const size = view.getUint16(16) === 1 ? 65536 : view.getUint16(16);
+  const usable = size - file[20];
+  const text = new TextDecoder(({ 2: "utf-16le", 3: "utf-16be" } as Record<number, string>)[view.getUint32(56)] ?? "utf-8");
+
+  /** A number and where the next thing starts. */
+  const number = (at: number): [number, number] => {
+    let n = 0;
+    for (let i = 0; i < 8; i++) {
+      n = n * 128 + (file[at + i] & 127);
+      if (file[at + i] < 128) return [n, at + i + 1];
+    }
+    // Nine bytes are only needed for negative ones.
+    let big = 0n;
+    for (let i = 0; i < 8; i++) big = (big << 7n) | BigInt(file[at + i] & 127);
+    return [Number(BigInt.asIntN(64, (big << 8n) | BigInt(file[at + 8]))), at + 9];
+  };
+  const payload = (at: number, length: number): Uint8Array => {
+    if (length > file.length) throw new Error("This database is damaged");
+    const limit = usable - 35;
+    if (length <= limit) return file.subarray(at, at + length);
+    const least = Math.floor(((usable - 12) * 32) / 255) - 23;
+    const part = least + ((length - least) % (usable - 4));
+    let have = part <= limit ? part : least;
+    const out = new Uint8Array(length);
+    out.set(file.subarray(at, at + have));
+    for (let next = view.getUint32(at + have); have < length; ) {
+      if (!next) throw new Error("This database is damaged");
+      const from = (next - 1) * size;
+      const piece = file.subarray(from + 4, from + 4 + Math.min(usable - 4, length - have));
+      out.set(piece, have);
+      have += piece.length;
+      next = view.getUint32(from);
+    }
+    return out;
+  };
+  const values = (row: Uint8Array): unknown[] => {
+    const data = new DataView(row.buffer, row.byteOffset, row.byteLength);
+    const own = (at: number): [number, number] => {
+      let n = 0;
+      for (let i = 0; ; i++) {
+        n = n * 128 + (row[at + i] & 127);
+        if (!(row[at + i] & 128)) return [n, at + i + 1];
+      }
+    };
+    let [end, at] = own(0);
+    const kinds: number[] = [];
+    while (at < end) {
+      const [kind, next] = own(at);
+      kinds.push(kind);
+      at = next;
+    }
+    return kinds.map((kind) => {
+      const from = end;
+      end += kind >= 12 ? Math.floor((kind - 12) / 2) : [0, 1, 2, 3, 4, 6, 8, 8, 0, 0][kind];
+      switch (kind) {
+        case 0: return null;
+        case 1: return data.getInt8(from);
+        case 2: return data.getInt16(from);
+        case 3: return data.getInt8(from) * 65536 + data.getUint16(from + 1);
+        case 4: return data.getInt32(from);
+        case 5: return data.getInt16(from) * 4294967296 + data.getUint32(from + 2);
+        case 6: return Number(data.getBigInt64(from));
+        case 7: return data.getFloat64(from);
+        case 8: return 0;
+        case 9: return 1;
+        default: return kind % 2 ? text.decode(row.subarray(from, end)) : row.slice(from, end);
+      }
+    });
+  };
+  const read = (root: number): { key: number; row: unknown[] }[] => {
+    const rows: { key: number; row: unknown[] }[] = [];
+    const seen = new Set<number>();
+    const visit = (page: number): void => {
+      if (seen.has(page) || rows.length >= most) return;
+      seen.add(page);
+      const from = (page - 1) * size;
+      const head = from + (page === 1 ? 100 : 0);
+      const inner = file[head] === INNER;
+      if (!inner && file[head] !== LEAF) return;
+      for (let i = 0; i < view.getUint16(head + 3) && rows.length < most; i++) {
+        const cell = from + view.getUint16(head + (inner ? 12 : 8) + i * 2);
+        if (inner) visit(view.getUint32(cell));
+        else {
+          const [length, second] = number(cell);
+          const [key, at] = number(second);
+          rows.push({ key, row: values(payload(at, length)) });
+        }
+      }
+      if (inner) visit(view.getUint32(head + 8));
+    };
+    visit(root);
+    return rows;
+  };
+
+  return read(1).flatMap(({ row: [type, name, , root, sql] }): Sheet[] => {
+    if (type !== "table" || !root || String(name).startsWith("sqlite_") || /\)\s*(strict\s*,\s*)?without\s+rowid/i.test(String(sql))) return [];
+    const columns = columnsIn(String(sql));
+    const key = columns.findIndex((c) => c.key);
+    const rows = read(Number(root)).map(({ key: id, row }) => columns.map((_, i) => (i === key ? id : (row[i] ?? null))));
+    return [{ name: String(name), columns: columns.map((c) => c.name), rows }];
+  });
+}
+
+/** The columns in a CREATE TABLE. The one that is the row's number isn't kept in the row. */
+function columnsIn(sql: string): { name: string; key: boolean }[] {
+  const parts: string[] = [""];
+  let [depth, quote] = [0, ""];
+  for (const c of sql.replace(/--.*$|\/\*[\s\S]*?\*\//gm, " ").replace(/^[^(]*\(/, (head) => (/["[`]/.test(head) ? head : "("))) {
+    if (quote) {
+      if (c === quote) quote = "";
+    } else if (`"'\``.includes(c)) quote = c;
+    else if (c === "[") quote = "]";
+    else if (c === "(" && ++depth === 1) {
+      parts.splice(0, parts.length, "");
+      continue;
+    } else if (c === ")" && !--depth) break;
+    else if (c === "," && depth === 1) {
+      parts.push("");
+      continue;
+    }
+    parts[parts.length - 1] += c;
+  }
+  return parts.map((p) => p.trim()).filter((p) => p && !/^(primary\s+key|unique|check|foreign\s+key|constraint)\b/i.test(p)).map((p) => {
+    const [, a, b, c, d] = p.match(/^(?:"((?:[^"]|"")*)"|`([^`]*)`|\[([^\]]*)\]|([^\s(]+))/) ?? [];
+    return { name: a?.replace(/""/g, '"') ?? b ?? c ?? d ?? "", key: /^\S+\s+integer\s+primary\s+key\b(?!\s+desc)/i.test(p.replace(/^("([^"]|"")*"|`[^`]*`|\[[^\]]*\])/, "x")) };
+  });
 }

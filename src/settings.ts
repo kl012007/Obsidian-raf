@@ -67,7 +67,16 @@ export class RafSettingTab extends PluginSettingTab {
     toggle("Hide properties when reading", "The card at the top shows them already. They still appear while editing.", "tidyPages");
     toggle("Save covers in the vault", "Covers then work offline and sync to your other device. Otherwise they load from the web.", "downloadCovers");
 
-    new Setting(el).setName("Export").setHeading();
+    new Setting(el).setName("Import and export").setHeading();
+    new Setting(el)
+      .setName("Import a list")
+      .setDesc("From Goodreads, StoryGraph, Letterboxd, IMDb, Discogs, LibraryThing, a spreadsheet, a database or another vault.")
+      .addButton((b) =>
+        b.setButtonText("Import").onClick(() => {
+          (this.app as unknown as { setting: { close(): void } }).setting.close();
+          plugin.openImport();
+        })
+      );
     new Setting(el)
       .setName("Export the library")
       .setDesc(`To Excel, SQLite, CSV and more. Choose what goes in, and save your choices for next time. The files go to ${library.folder}/Exports.`)

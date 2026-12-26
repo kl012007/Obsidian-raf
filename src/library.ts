@@ -2,6 +2,7 @@ import { App, getFrontMatterInfo, normalizePath, TAbstractFile, TFile, TFolder }
 import { BookData, codeOf, compact, fold, toEan13, toIsbn13 } from "./book";
 import type { Entry } from "./export";
 import { request } from "./http";
+import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBook } from "./import";
 import { Kind, KIND, toKind } from "./kinds";
 import { Label, labelProps } from "./labels";
 import { completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
@@ -10,11 +11,23 @@ import { BookRecord, Index, Props, safeName, same, stampOf } from "./sync-core";
 import { applyTemplate, itemProps, joinNote, render, splitNote, STARTER_TEMPLATES, today } from "./template";
 
 export type AddState = "added" | "exists" | "missing" | "failed";
+/** What happened to one thing from a file. */
+export interface BringResult {
+  state: "added" | "changed" | "same" | "missing" | "failed";
+  file?: TFile;
+  title: string;
+}
 export interface AddResult {
   state: AddState;
   title?: string;
   file?: TFile;
   report?: SourceReport[];
+}
+
+interface Facts {
+  id: string | null;
+  title: string;
+  barcode: string | null;
 }
 
 /** Travels in place of a cover's path, because the other device may use another folder. */
@@ -37,13 +50,18 @@ export const creators = (props: Props, kind: Kind): string[] =>
 export class Library {
   /** Book id to its note. Rebuilt when asked for after something changed. */
   private index: Map<string, TFile> | null = null;
+  /** The same notes by type and title, and by barcode. */
+  private titles = new Map<string, TFile[]>();
+  private barcodes = new Map<string, TFile>();
+  /** Obsidian makes new properties when a note changes, so what was worked out from them stays true. */
+  private known = new WeakMap<Props, Facts>();
   /** Notes are made one at a time: two devices or scanners can bring the same one at once. */
   private making: Promise<unknown> = Promise.resolve();
   private busy = 0;
   private line: (() => void)[] = [];
   private adding = new Map<string, Promise<AddResult>>();
   /** Notes just written, which Obsidian hasn't read the properties of yet. */
-  private recent = new Map<string, TFile>();
+  private recent = new Map<string, { file: TFile; props: Props }>();
   /** Notes that just got another id, which Obsidian still knows by the old one. */
   private renamed = new Map<TFile, { old: string; id: string }>();
 
@@ -69,19 +87,38 @@ export class Library {
   books(): Map<string, TFile> {
     if (this.index) return this.index;
     const index = new Map<string, TFile>();
+    this.titles.clear();
+    this.barcodes.clear();
+    const put = (id: string, file: TFile, facts: Facts) => {
+      index.set(id, file);
+      this.titles.set(facts.title, [...(this.titles.get(facts.title) ?? []), file]);
+      if (facts.barcode && !this.barcodes.has(facts.barcode)) this.barcodes.set(facts.barcode, file);
+    };
     for (const file of this.app.vault.getMarkdownFiles()) {
       if (!this.owns(file)) continue;
-      const known = bookId(this.props(file));
+      const props = this.props(file);
+      if (!props) continue;
+      const facts = this.factsOf(props);
+      const known = facts.id;
       const change = this.renamed.get(file);
       if (change && known !== change.old) this.renamed.delete(file);
       const id = change && known === change.old ? change.id : known;
-      if (id && !index.has(id)) index.set(id, file);
+      if (id && !index.has(id)) put(id, file, facts);
     }
-    for (const [id, file] of this.recent) {
+    for (const [id, { file, props }] of this.recent) {
       if (this.props(file) || this.app.vault.getFileByPath(file.path) !== file) this.recent.delete(id);
-      else if (!index.has(id)) index.set(id, file);
+      else if (!index.has(id)) put(id, file, this.factsOf(props));
     }
     return (this.index = index);
+  }
+
+  private factsOf(props: Props): Facts {
+    let facts = this.known.get(props);
+    if (!facts) {
+      facts = { id: bookId(props), title: `${String(props.type)}|${fold(String(props.title ?? ""))}`, barcode: toEan13(props.barcode) };
+      this.known.set(props, facts);
+    }
+    return facts;
   }
 
   owns(file: TAbstractFile): boolean {
@@ -95,21 +132,19 @@ export class Library {
   /** By ISBN or barcode. A book can have both. */
   private byCode(code: string | undefined): TFile | undefined {
     if (!code) return undefined;
-    const books = this.books();
-    return books.get(code) ?? [...books.values()].find((f) => toEan13(this.props(f)?.barcode) === code);
+    return this.books().get(code) ?? this.barcodes.get(code);
   }
 
   find(book: BookData): TFile | undefined {
-    const books = this.books();
+    this.books();
     const code = codeOf(book);
     const known = this.byCode(book.isbn) ?? this.byCode(book.barcode);
     if (known) return known;
     const kind = book.kind ?? "book";
-    const title = fold(book.title ?? "");
     const author = fold(book.authors?.[0] ?? "");
-    return [...books.values()].find((f) => {
-      const p = this.props(f);
-      if (p?.type !== kind || fold(String(p.title ?? "")) !== title) return false;
+    return this.titles.get(`${kind}|${fold(book.title ?? "")}`)?.find((f) => {
+      const p = this.props(f) ?? [...this.recent.values()].find((r) => r.file === f)?.props;
+      if (!p) return false;
       // Another code is another edition, so names only count when one of the two has none.
       if (code && codeIn(p, kind)) return false;
       if (kind === "movie" && book.year && Number(p.year) && Math.abs(book.year - Number(p.year)) > 1) return false;
@@ -180,17 +215,66 @@ export class Library {
     return this.add(await completeHit(hit, this.lookup(), code), template);
   }
 
-  /** `image` is a cover the user chose. */
-  async add(book: BookData, template?: string, image?: Picture): Promise<AddResult> {
+  /**
+   * Adds something from a file, or completes what is there already. With `lookUp`, sources add what the file
+   * doesn't say. The file's own details always count more than theirs.
+   */
+  async bring(item: Incoming, how: Clash, lookUp: boolean): Promise<BringResult> {
+    const own = toBook(item);
+    const title = own.title ?? item.code ?? "";
+    const have = this.findIncoming(item);
+    if (have) return this.complete(have, item, how);
+    let book = own;
+    let offline = false;
+    if (item.code && (lookUp || !own.title)) {
+      const { book: known, report } = await this.turn(() => lookupCode(item.code as string, this.lookup()));
+      offline = !known.title && report.some((r) => r.state === "failed");
+      book = { ...known, ...own, kind: own.title || !known.kind ? item.kind : known.kind };
+      if (book.kind && book.kind !== item.kind) {
+        // Only the code told what it is.
+        const role = roleOf(item.props.status);
+        item = { ...item, kind: book.kind, props: { ...item.props, ...(role ? { status: statusFor(role, book.kind) } : {}) } };
+      }
+      // The file's cover first, then those of the sources.
+      if (own.cover) book.covers = [own.cover, ...(known.covers ?? [])];
+    }
+    if (!book.title) return { state: offline ? "failed" : "missing", title };
+    const { state, file } = await this.add(book, undefined, item.picture?.slice().buffer as ArrayBuffer | undefined, item);
+    // It came twice, or another device brought it in the meantime.
+    if (state === "exists" && file) return this.complete(file, item, how);
+    return { state: "added", file, title: book.title };
+  }
+
+  findIncoming(item: Incoming): TFile | undefined {
+    const id = item.props.bookId;
+    return (typeof id === "string" ? this.books().get(id) : undefined) ?? this.find(toBook(item));
+  }
+
+  private async complete(file: TFile, item: Incoming, how: Clash): Promise<BringResult> {
+    const title = this.title(file);
+    if (how === "skip") return { state: "same", file, title };
+    const before = await this.app.vault.read(file);
+    const picture = item.picture && (how === "update" || !splitNote(before).props.cover) ? await this.saveImage(item.picture.slice().buffer as ArrayBuffer, title) : undefined;
+    await this.app.vault.process(file, (note) => {
+      const { props, body } = splitNote(note);
+      const changes = { ...changesFor(props, item, how), ...(picture ? { cover: picture } : {}) };
+      const text = putUnder(putUnder(body, "Review", item.review), "Notes", item.notes);
+      return Object.keys(changes).length || text !== body ? joinNote({ ...props, ...changes }, text) : note;
+    });
+    return { state: (await this.app.vault.read(file)) === before ? "same" : "changed", file, title };
+  }
+
+  /** `image` is a cover the user chose, and `item` has what a file says about it besides. */
+  async add(book: BookData, template?: string, image?: Picture, item?: Incoming): Promise<AddResult> {
     const have = this.find(book);
     if (have) return { state: "exists", file: have, title: this.title(have) };
     const kind = book.kind ?? "book";
-    const own = codeOf(book) ? undefined : crypto.randomUUID();
+    const own = codeOf(book) ? undefined : typeof item?.props.bookId === "string" ? item.props.bookId : crypto.randomUUID();
     const cover = image ? await this.saveImage(image, book.title ?? "") : await this.saveCover(book, own);
     let note = render(await this.readTemplate(template ?? this.settings().templates[kind]), book, cover);
-    if (own) {
+    if (own || item) {
       const { props, body } = splitNote(note);
-      note = joinNote({ ...props, bookId: own }, body);
+      note = joinNote({ ...props, ...item?.props, type: kind, ...(own ? { bookId: own } : {}) }, item ? bodyFor(item, body) : body);
     }
     const file = await this.make(() => this.find(book), kind, book.title ?? "", book.authors?.[0], note);
     if (file.old) return { state: "exists", file: file.old, title: this.title(file.old) };
@@ -204,7 +288,7 @@ export class Library {
       const old = existing();
       if (old) return { old };
       const made = await this.app.vault.create(this.freePath(kind, title, author), note);
-      this.remember(bookId(splitNote(note).props), made);
+      this.remember(splitNote(note).props, made);
       return { made };
     });
     this.making = work.catch(() => undefined);
@@ -215,8 +299,9 @@ export class Library {
     return `${this.folder}/${KIND[kind].many}`;
   }
 
-  private remember(id: string | null, file: TFile): void {
-    if (id) this.recent.set(id, file);
+  private remember(props: Props, file: TFile): void {
+    const id = bookId(props);
+    if (id) this.recent.set(id, { file, props });
     this.changed();
   }
 

@@ -1,0 +1,284 @@
+import { Modal, Notice, setIcon, Setting, TFile } from "obsidian";
+import { fold } from "./book";
+import { columnsOf, columnLabel, NOTE, TEXT } from "./export";
+import { Clash, ImportSheet, Incoming, openFile, Opened, TARGETS, toItems } from "./import";
+import { KIND, KINDS } from "./kinds";
+import type { BringResult } from "./library";
+import type RafPlugin from "./main";
+
+const KEEP = "keep:";
+const count = (n: number, one = "item", many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+/** Brings in a list from a file: another app's, a spreadsheet, a database, or notes from another vault. */
+export class ImportModal extends Modal {
+  private opened: Opened | null = null;
+  private name = "";
+  private how: Clash = "fill";
+  private lookUp = true;
+  private stopped = false;
+  private running = false;
+  /** Whose list of columns is open. */
+  private unfolded = new Set<ImportSheet>();
+
+  constructor(private plugin: RafPlugin) {
+    super(plugin.app);
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("raf-export");
+    this.setTitle("Import");
+    this.start();
+  }
+
+  onClose(): void {
+    this.stopped = true;
+    this.contentEl.empty();
+  }
+
+  // Choosing a file
+
+  private start(): void {
+    const el = this.contentEl;
+    el.empty();
+    el.createEl("p", { text: "Bring in a list of books, movies or music. Nothing is changed until you have seen what is in it." });
+    const input = el.createEl("input", { type: "file" });
+    input.hide();
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      input.value = "";
+      if (file) void file.arrayBuffer().then((data) => this.load(file.name, new Uint8Array(data)));
+    });
+    const button = el.createEl("button", { cls: "mod-cta raf-import-choose" });
+    setIcon(button.createSpan(), "folder-open");
+    button.createSpan({ text: "Choose a file" });
+    button.addEventListener("click", () => input.click());
+    el.createDiv({ cls: "raf-export-about", text: "Excel (.xlsx), CSV, SQLite, JSON, or a zip with notes. Files from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs and LibraryThing work as they are, and so does everything Raf exports, except web pages and Markdown tables." });
+    el.createDiv("raf-export-head").createSpan({ text: "Or paste a list" });
+    const paste = el.createEl("textarea", { cls: "raf-import-paste", placeholder: "One ISBN, barcode or title on each line, or cells copied from a spreadsheet" });
+    const foot = el.createDiv("raf-export-foot");
+    foot.createDiv("raf-total");
+    foot.createEl("button", { text: "Next" }).addEventListener("click", () => {
+      if (paste.value.trim()) this.load("Pasted.txt", new TextEncoder().encode(paste.value));
+      else new Notice("Choose a file or paste a list first.");
+    });
+  }
+
+  private load(name: string, data: Uint8Array): void {
+    try {
+      const known = columnsOf(this.plugin.library.entries()).filter((c) => c !== NOTE && c !== TEXT);
+      this.opened = openFile(name, data, known);
+      if (!this.opened.sheets.length) throw new Error("There is nothing in this file that Raf can use.");
+      this.name = name;
+      this.draw();
+    } catch (e) {
+      console.error("Raf: could not open", name, e);
+      new Notice((e as Error).message || "This file can't be read.");
+    }
+  }
+
+  // What is in it
+
+  private items(): { items: Incoming[]; bad: number } {
+    const all = (this.opened?.sheets ?? []).filter((s) => s.on).map((s) => toItems(s, this.opened?.from ?? null, this.opened?.pictures));
+    return { items: all.flatMap((a) => a.items), bad: all.reduce((n, a) => n + a.bad, 0) };
+  }
+
+  private draw(): void {
+    const { opened } = this;
+    if (!opened) return;
+    const el = this.contentEl;
+    const scroll = Math.max(this.modalEl.scrollTop, el.scrollTop);
+    el.empty();
+    el.createEl("p", { text: opened.from ? `This is from ${opened.from}.` : this.name });
+
+    for (const sheet of opened.sheets) this.sheet(el, sheet, opened.sheets.length > 1);
+
+    const { items, bad } = this.items();
+    const { library } = this.plugin;
+    const here = items.filter((i) => library.findIncoming(i)).length;
+    const codes = items.filter((i) => i.code).length;
+    if (here) {
+      new Setting(el).setName(`${count(here, "is", "are")} in your library already`).setDesc("What you wrote in a note stays in every case.").addDropdown((d) =>
+        d.addOptions({ fill: "Fill in what's missing", update: "Let the file win", skip: "Leave them alone" }).setValue(this.how).onChange((v) => (this.how = v as Clash))
+      );
+    }
+    if (codes) {
+      new Setting(el)
+        .setName("Look up covers and missing details")
+        .setDesc(`For the ${count(codes)} with an ISBN or barcode. The file's own details count first. This can take a few seconds for each.`)
+        .addToggle((t) => t.setValue(this.lookUp).onChange((v) => (this.lookUp = v)));
+    }
+    if (bad) el.createEl("p", { cls: "raf-import-warning", text: `${count(bad, "ISBN was", "ISBNs were")} shortened by a spreadsheet, such as 9.78E+12, and can't be read. Those are imported by title only.` });
+
+    const foot = el.createDiv("raf-export-foot");
+    foot.createDiv({ cls: "raf-total", text: count(items.length) });
+    foot.createEl("button", { text: "Back" }).addEventListener("click", () => this.start());
+    const go = foot.createEl("button", { cls: "mod-cta", text: "Import" });
+    go.disabled = !items.length;
+    go.addEventListener("click", () => void this.run(items));
+    this.modalEl.scrollTop = el.scrollTop = scroll;
+  }
+
+  private sheet(el: HTMLElement, sheet: ImportSheet, several: boolean): void {
+    if (several) {
+      new Setting(el).setName(sheet.name || "Table").setDesc(count(sheet.rows.length, "row")).setClass("raf-import-sheet").addToggle((t) =>
+        t.setValue(sheet.on).onChange((v) => {
+          sheet.on = v;
+          this.draw();
+        })
+      );
+      if (!sheet.on) return;
+    }
+    const { items } = toItems(sheet, this.opened?.from ?? null, this.opened?.pictures);
+    if (!sheet.fields.includes("type")) {
+      const pills = el.createDiv("raf-pills");
+      for (const k of KINDS) {
+        const b = pills.createEl("button", { cls: "raf-pill", type: "button", text: KIND[k].many, attr: { "aria-pressed": String(sheet.kind === k) } });
+        b.addEventListener("click", () => {
+          sheet.kind = k;
+          this.draw();
+        });
+      }
+    }
+    const list = el.createDiv("raf-import-preview");
+    for (const { kind, props, code, picture } of items.slice(0, 3)) {
+      const row = list.createDiv();
+      row.createDiv({ text: String(props.title ?? code) });
+      const facts = [[props[KIND[kind].creator]].flat().join(", "), props.year, props.title ? code : "", props.status, props.rating ? `${String(props.rating)} of 5` : "", picture ? "with cover" : ""];
+      row.createDiv({ cls: "raf-export-about", text: facts.filter(Boolean).join(" · ") });
+    }
+    if (items.length > 3) list.createDiv({ cls: "raf-export-about", text: `And ${items.length - 3} more` });
+    if (!items.length) list.createDiv({ cls: "raf-import-warning", text: "Choose which column has the title or the ISBN." });
+
+    const more = el.createEl("details", { cls: "raf-import-columns" });
+    more.open = !items.length || this.unfolded.has(sheet);
+    more.addEventListener("toggle", () => (more.open ? this.unfolded.add(sheet) : this.unfolded.delete(sheet)));
+    const used = sheet.fields.filter(Boolean).length;
+    more.createEl("summary", { text: `Columns: ${used} of ${sheet.columns.length} used` });
+    sheet.columns.forEach((name, i) => {
+      const sample = sheet.rows.find((r) => r[i] !== null && r[i] !== undefined && r[i] !== "")?.[i];
+      const own = sheet.fields[i].startsWith(KEEP) ? sheet.fields[i] : `${KEEP}${this.propName(name)}`;
+      const row = new Setting(more).setName(name).addDropdown((d) => {
+        d.addOption("", "Leave out");
+        d.addOption(own, `Keep as “${columnLabel(own.slice(KEEP.length))}”`);
+        d.addOptions(TARGETS).setValue(sheet.fields[i]).onChange((v) => {
+          sheet.fields[i] = v;
+          this.draw();
+        });
+      });
+      const text = sample instanceof Uint8Array ? "(picture)" : typeof sample === "object" ? JSON.stringify(sample) : String(sample ?? "");
+      if (text) row.setDesc(text.length > 60 ? `${text.slice(0, 60)}…` : text);
+    });
+  }
+
+  /** A name that properties can have. */
+  private propName(column: string): string {
+    return column.replace(/[^\p{L}\p{N} _-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 40) || "other";
+  }
+
+  // Bringing it in
+
+  private async run(items: Incoming[]): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    const el = this.contentEl;
+    el.empty();
+    this.setTitle("Importing…");
+    const bar = el.createEl("progress", { cls: "raf-import-bar" });
+    bar.max = items.length;
+    const line = el.createDiv({ cls: "raf-export-about" });
+    const foot = el.createDiv("raf-export-foot");
+    const total = foot.createDiv({ cls: "raf-total" });
+    foot.createEl("button", { text: "Stop" }).addEventListener("click", () => (this.stopped = true));
+    this.stopped = false;
+
+    const done: { item: Incoming; result: BringResult }[] = [];
+    // The same thing twice in a file goes to one worker, so that the first one is there when the second comes.
+    const groups = new Map<string, Incoming[]>();
+    for (const i of items) {
+      const key = i.code ?? `${i.kind}|${fold(String(i.props.title))}`;
+      groups.set(key, [...(groups.get(key) ?? []), i]);
+    }
+    const queue = [...groups.values()];
+    const worker = async () => {
+      for (let group = queue.shift(); group && !this.stopped; group = queue.shift()) {
+        for (const [n, item] of group.entries()) {
+          if (this.stopped) break;
+          line.setText(String(item.props.title ?? item.code));
+          const result = await this.plugin.library.bring(item, n ? "fill" : this.how, this.lookUp).catch((e): BringResult => {
+            console.error("Raf: could not import", item.props.title ?? item.code, e);
+            return { state: "failed", title: String(item.props.title ?? item.code) };
+          });
+          done.push({ item, result });
+          bar.value = done.length;
+          total.setText(`${done.length} of ${items.length}`);
+          // Leaves the phone some time to draw.
+          if (done.length % 10 === 0) await new Promise((r) => window.setTimeout(r, 0));
+        }
+      }
+    };
+    await Promise.all([1, 2, 3, 4].map(worker));
+    this.running = false;
+    this.result(items, done);
+  }
+
+  private result(items: Incoming[], done: { item: Incoming; result: BringResult }[]): void {
+    const of = (state: BringResult["state"]) => done.filter((d) => d.result.state === state);
+    const added = of("added");
+    const files = added.flatMap((d) => (d.result.file ? [d.result.file] : []));
+    const lines = [
+      `Added ${added.length}`,
+      of("changed").length && `Completed ${of("changed").length} that you had already`,
+      of("same").length && `Left ${of("same").length} as they were`,
+      done.length < items.length && `Stopped before ${items.length - done.length} more`,
+    ].filter(Boolean) as string[];
+    // Closed while it was still going.
+    if (!this.contentEl.isConnected) return void new Notice(`Import: ${lines.join(", ").toLowerCase()}.`);
+    const el = this.contentEl;
+    el.empty();
+    this.setTitle("Imported");
+    for (const l of lines) el.createDiv({ text: l });
+    const missing = [...of("missing"), ...of("failed")];
+    if (missing.length) {
+      el.createDiv("raf-export-head").createSpan({ text: `${missing.length} didn't work` });
+      const list = el.createDiv("raf-export-rows raf-import-missing");
+      for (const { item, result } of missing.slice(0, 200)) {
+        const row = list.createDiv();
+        row.createSpan({ text: result.title });
+        row.createSpan({ cls: "raf-export-about", text: result.state === "missing" ? "No source knows this one" : "Couldn't look it up" });
+        const b = row.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Add it yourself" } });
+        setIcon(b, "pencil");
+        b.addEventListener("click", () => this.plugin.openForm({ source: "", kind: item.kind, title: String(item.props.title ?? "") || undefined, ...(item.kind === "book" ? { isbn: item.code ?? undefined } : { barcode: item.code ?? undefined }) }));
+      }
+    }
+    const foot = el.createDiv("raf-export-foot");
+    foot.createDiv("raf-total");
+    if (missing.length) foot.createEl("button", { text: "Try those again" }).addEventListener("click", () => {
+      this.stopped = false;
+      this.setTitle("Importing…");
+      void this.run(missing.map((m) => m.item));
+    });
+    if (files.length) {
+      const undo = foot.createEl("button", { text: "Undo" });
+      undo.setAttribute("aria-label", "Moves the added notes to the trash");
+      undo.addEventListener("click", () => void this.undo(files, undo));
+    }
+    foot.createEl("button", { cls: "mod-cta", text: "Open library" }).addEventListener("click", () => {
+      this.close();
+      void this.plugin.openLibrary();
+    });
+  }
+
+  /** Takes back what was added. What was only completed stays. */
+  private async undo(files: TFile[], button: HTMLButtonElement): Promise<void> {
+    button.disabled = true;
+    let n = 0;
+    for (const f of files) {
+      if (this.app.vault.getFileByPath(f.path) !== f) continue;
+      await this.app.fileManager.trashFile(f);
+      n++;
+    }
+    new Notice(`Moved ${count(n, "note")} to the trash`);
+    this.close();
+  }
+}
