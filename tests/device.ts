@@ -29,6 +29,7 @@ export class Vault {
   }
   adapter = {
     exists: async (p: string) => this.files.has(p) || this.folders.has(p),
+    stat: async (p: string) => (this.files.has(p) ? { size: 3 } : null),
     list: async (p: string) => {
       const under = (x: string) => x.slice(0, x.lastIndexOf("/")) === p;
       return { files: [...this.files.keys()].filter(under), folders: [...this.folders].filter(under) };

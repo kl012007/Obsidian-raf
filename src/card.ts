@@ -1,24 +1,32 @@
 import { MarkdownRenderChild, setIcon, TFile } from "obsidian";
+import { FilesView } from "./files-view";
 import { draw, itemOf } from "./item";
 import { copiesOf, KIND } from "./kinds";
 import type RafPlugin from "./main";
 
-const PARTS = ["cover", "status", "progress", "rating", "copies"] as const;
+const PARTS = ["cover", "status", "progress", "rating", "copies", "files"] as const;
 type PartName = (typeof PARTS)[number];
 
 /** The ```raf block at the top of a note: cover, details and controls that edit the note's properties. */
 export class BookCard extends MarkdownRenderChild {
   private show: PartName[];
   private drawn = "";
+  private card: HTMLElement;
+  private files: FilesView | null = null;
 
   constructor(el: HTMLElement, source: string, private file: TFile, private plugin: RafPlugin) {
     super(el);
     const line = source.match(/^\s*show\s*:\s*(.+)$/m)?.[1];
+    this.card = el.createDiv();
     this.show = line ? PARTS.filter((p) => line.toLowerCase().includes(p)) : [...PARTS];
   }
 
   onload(): void {
     this.registerEvent(this.plugin.app.metadataCache.on("changed", (f) => f === this.file && this.draw()));
+    // Linked files always show, or linking would seem to do nothing.
+    this.files = new FilesView(this.containerEl.createDiv("raf-files"), this.file, this.plugin, this.show.includes("files"));
+    this.register(() => this.files?.stop());
+    this.registerEvent(this.plugin.app.workspace.on("layout-change", () => this.files?.hush()));
     // A cover may have arrived. Links to it work a moment later.
     this.registerEvent(this.plugin.app.vault.on("create", () => void window.setTimeout(() => this.draw(), 400)));
     this.draw();
@@ -29,6 +37,7 @@ export class BookCard extends MarkdownRenderChild {
   }
 
   private draw(): void {
+    this.files?.update();
     const library = this.plugin.libraryOf(this.file);
     const p = library.props(this.file) ?? {};
     const i = itemOf(library, this.file);
@@ -36,7 +45,7 @@ export class BookCard extends MarkdownRenderChild {
     if (now === this.drawn) return;
     this.drawn = now;
 
-    const el = this.containerEl;
+    const el = this.card;
     el.empty();
     const card = el.createDiv(`raf-card is-${i.kind}`);
     if (this.show.includes("cover")) draw(card.createDiv("raf-item"), { ...i, read: 0 });

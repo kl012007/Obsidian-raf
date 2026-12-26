@@ -236,6 +236,16 @@ describe("moving a library to another folder", () => {
     expect(a.text("Other/Books/T.md")).toContain("Mine");
     expect(a.text("Other/Library.base")).toBe("my own");
   });
+  it("doesn't pile up equal shelves", async () => {
+    await fill();
+    const shelf = (folder: string) => `mine: file.inFolder("${folder}")`;
+    await a.write("Library/Library.base", shelf("Library"));
+    await a.write("Other/Library.base", shelf("Other"));
+    await wait();
+    await move(a, "Other");
+    expect([...a.vault.files.keys()].filter((p) => p.endsWith(".base"))).toEqual(["Other/Library.base"]);
+    expect(a.text("Other/Library.base")).toBe(shelf("Other"));
+  });
   it("works into a folder inside it, and out again", async () => {
     await fill();
     expect(await move(a, "Library/Deep")).toBe(2);

@@ -185,6 +185,7 @@ export class ShelfView extends BasesView {
         );
       }
       menu.addItem((m) => m.setTitle("Add another copy").setIcon("copy-plus").setSection("raf-edit").onClick(() => void this.plugin.libraryOf(i.file).addCopy(i.file)));
+      menu.addItem((m) => m.setTitle("Link files").setIcon("paperclip").setSection("raf-edit").onClick(() => this.plugin.openFiles(i.file)));
       menu.addItem((m) => m.setTitle("Edit details and cover").setIcon("pencil").setSection("raf-edit").onClick(() => this.plugin.openForm(i.file)));
       this.app.workspace.trigger("file-menu", menu, i.file, SHELF);
       menu.showAtMouseEvent(e);

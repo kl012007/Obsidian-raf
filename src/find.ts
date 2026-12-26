@@ -25,7 +25,7 @@ export interface Match {
 const flat = (v: unknown): string => (Array.isArray(v) ? v.map(flat).join(" ") : v === null || v === undefined || typeof v === "object" ? "" : String(v).replace(/^!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]$/, (_, path: string, name?: string) => name ?? path));
 const words = (s: string): string[] => fold(s).split(" ").filter(Boolean);
 /** Not worth finding something by. */
-const SILENT = new Set(["type", "cover", "url", "bookId", "big", "added", "progress"]);
+const SILENT = new Set(["type", "cover", "url", "bookId", "big", "added", "progress", "files"]);
 const NAMED = new Set(["title", "subtitle", "originalTitle", "series", "authors", "directors", "artists", "isbn", "barcode"]);
 
 export function toDoc(entry: Entry): Doc {

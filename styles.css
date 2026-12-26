@@ -1133,3 +1133,24 @@ div.raf-search-hit.is-loading {
 .raf-library-pick .setting-item-control { flex: 0 1 auto; }
 .raf-hub-into { display: flex; align-items: center; gap: var(--size-4-2); margin-bottom: var(--size-4-2); }
 .raf-hub-into:empty { display: none; }
+
+/* Files that belong to a note */
+.raf-files { margin-top: var(--size-4-3); }
+.raf-player:empty, .raf-player-note:empty { display: none; }
+.raf-player audio { display: block; width: 100%; height: 44px; }
+.raf-player video { display: block; width: 100%; max-height: 70vh; border-radius: var(--radius-m); background: #000; }
+.raf-player-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); padding: var(--size-4-2) 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+.raf-file { display: flex; align-items: center; border-radius: var(--radius-m); }
+.raf-files button.raf-file-main, .modal button.raf-file-pick { display: flex; flex: 1; align-items: center; justify-content: flex-start; gap: var(--size-4-3); min-width: 0; height: auto; min-height: 44px; padding: var(--size-4-1) var(--size-4-2); background: none; box-shadow: none; border-radius: var(--radius-m); text-align: start; }
+.modal button.raf-file-pick { width: 100%; }
+.raf-files button.raf-file-main:hover, .modal button.raf-file-pick:hover { background: var(--background-modifier-hover); }
+.raf-file.is-missing { opacity: 0.55; }
+.raf-file-icon { display: flex; flex: none; color: var(--text-muted); }
+.raf-file.is-playing .raf-file-icon, .raf-file.is-playing .raf-file-name, .raf-file-pick.is-on .raf-file-icon { color: var(--text-accent); }
+.raf-file-text { min-width: 0; }
+.raf-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.raf-file-about { overflow: hidden; color: var(--text-faint); font-size: var(--font-ui-smaller); text-overflow: ellipsis; white-space: nowrap; }
+.raf-file-about:empty { display: none; }
+.raf-files button.raf-files-add { gap: 6px; background: none; box-shadow: none; color: var(--text-muted); font-size: var(--font-ui-small); }
+.raf-files-add span { display: flex; }
+.raf-files-add svg { width: 15px; height: 15px; }

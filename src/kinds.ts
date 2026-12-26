@@ -4,6 +4,8 @@ export type Kind = (typeof KINDS)[number];
 interface KindInfo {
   one: string;
   many: string;
+  /** On the button that links the first file. */
+  linkFile: string;
   icon: string;
   /** Properties that are called something else for each kind. */
   creator: string;
@@ -19,15 +21,15 @@ interface KindInfo {
 
 export const KIND: Record<Kind, KindInfo> = {
   book: {
-    one: "Book", many: "Books", icon: "book", creator: "authors", maker: "publisher", creatorLabel: "Author", makerLabel: "Publisher",
+    one: "Book", many: "Books", linkFile: "Link an e-book or audiobook", icon: "book", creator: "authors", maker: "publisher", creatorLabel: "Author", makerLabel: "Publisher",
     statuses: ["to read", "reading", "finished", "dropped"], doing: "reading", done: "finished", formats: ["Paperback", "Hardcover", "E-book"],
   },
   movie: {
-    one: "Movie", many: "Movies", icon: "clapperboard", creator: "directors", maker: "studio", creatorLabel: "Director", makerLabel: "Studio",
+    one: "Movie", many: "Movies", linkFile: "Link the film", icon: "clapperboard", creator: "directors", maker: "studio", creatorLabel: "Director", makerLabel: "Studio",
     statuses: ["to watch", "watching", "watched", "dropped"], doing: "watching", done: "watched", formats: ["DVD", "Blu-ray", "4K UHD"],
   },
   music: {
-    one: "Album", many: "Music", icon: "disc-3", creator: "artists", maker: "label", creatorLabel: "Artist", makerLabel: "Label",
+    one: "Album", many: "Music", linkFile: "Link the music", icon: "disc-3", creator: "artists", maker: "label", creatorLabel: "Artist", makerLabel: "Label",
     statuses: ["to listen", "listened"], done: "listened", formats: ["CD", "Vinyl", "Cassette"],
   },
 };

@@ -165,12 +165,14 @@ export class Library {
     } else {
       const starters = new Set([...Object.values(STARTER_TEMPLATES), baseFile(old), baseFile(now)]);
       const isStarter = async (f: TFile) => ["md", "base"].includes(f.extension) && starters.has(await vault.read(f));
+      const shelf = async (f: TFile) => (await vault.read(f)).split(`inFolder(${JSON.stringify(old)})`).join(`inFolder(${JSON.stringify(now)})`);
+      const sameShelf = async (a: TFile, b: TFile) => a.extension === "base" && b.extension === "base" && (await shelf(a)) === (await shelf(b));
       for (const file of files) {
         let to = `${now}${file.path.slice(old.length)}`;
         const there = vault.getFileByPath(to);
         if (there) {
           // Made by Raf and never changed: the other one counts.
-          if (await isStarter(file)) {
+          if ((await isStarter(file)) || (await sameShelf(file, there))) {
             await this.app.fileManager.trashFile(file);
             from.delete(file);
             continue;
@@ -306,6 +308,32 @@ export class Library {
       }
     });
     return n;
+  }
+
+  /** Links files, such as an e-book, to a note. The files themselves stay as they are. */
+  async link(file: TFile, links: string[]): Promise<void> {
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      const have = [fm.files].flat().filter((x) => typeof x === "string" && x);
+      fm.files = [...have, ...links.filter((l) => !have.includes(l))];
+    });
+  }
+  async unlink(file: TFile, link: string): Promise<void> {
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => {
+      const left = [fm.files].flat().filter((x) => typeof x === "string" && x && x !== link);
+      if (left.length) fm.files = left;
+      else delete fm.files;
+    });
+  }
+  /** Where a file for a note goes in the vault. `make` is false if it is there already. */
+  async placeFor(note: TFile, name: string, size: number): Promise<{ path: string; make: boolean }> {
+    const folder = `${this.folder}/Files/${shortName(this.title(note))}`;
+    const [, stem, extension] = name.match(/^(.*)\.([^.]+)$/) ?? ["", name, ""];
+    await this.ensureFolder(folder);
+    for (let n = 1; ; n++) {
+      const path = `${folder}/${safeName(stem)}${n > 1 ? ` ${n}` : ""}.${extension}`;
+      if (!(await this.app.vault.adapter.exists(path))) return { path, make: true };
+      if ((await this.app.vault.adapter.stat(path))?.size === size) return { path, make: false };
+    }
   }
 
   async label(file: TFile, labels: Label[]): Promise<void> {

@@ -3,6 +3,7 @@ import { BookCard } from "./card";
 import { BookData, toIsbn13 } from "./book";
 import { ExportModal, SavedExportModal } from "./export-modal";
 import { FindModal } from "./find-modal";
+import { FilesModal } from "./files-modal";
 import { FormModal } from "./form";
 import { HUB, HubView } from "./hub";
 import { ImportModal } from "./import-modal";
@@ -86,6 +87,7 @@ export default class RafPlugin extends Plugin {
     this.addCommand({ id: "sync", name: "Sync now", callback: () => this.syncNow() });
     this.addBookCommand("refresh", "Fill in this note's missing details", (file) => void this.refresh(file));
     this.addBookCommand("edit", "Edit this note's details and cover", (file) => this.openForm(file));
+    this.addBookCommand("files", "Link files to this note", (file) => this.openFiles(file));
     this.addBookCommand("template", "Add a template to this note", (file) =>
       new TemplateModal(this, (name) => void this.libraryOf(file).useTemplate(file, name), this.libraryOf(file)).open()
     );
@@ -354,6 +356,10 @@ export default class RafPlugin extends Plugin {
 
   openForm(from: TFile | BookData): void {
     new FormModal(this, from).open();
+  }
+
+  openFiles(file: TFile): void {
+    new FilesModal(this, file).open();
   }
 
   get hubOpen(): boolean {

@@ -11,6 +11,7 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 - **Search** what you have by title, name, ISBN, barcode, shelf or anything else you wrote, even with typing mistakes.
 - **Duplicates** are always marked. Count several copies of the same thing if you want to.
 - **Many sources at once.** You decide which one ranks higher.
+- **Your own files:** link an e-book, songs or a film, and read, listen or watch from its page.
 - **Your own covers and details** for things that no source knows.
 - **Import** from Goodreads, StoryGraph, Letterboxd, IMDb, Discogs, LibraryThing, spreadsheets, databases and other vaults.
 - **Export** to Excel, SQLite, CSV, JSON and more, with only what you choose.
@@ -68,6 +69,18 @@ This block shows the cover, status, progress and rating. Leave out what you don'
 show: cover, status, progress, rating
 ```
 ````
+
+## Linked files
+
+**Link an e-book**, **Link the film** or **Link the music** on an item's page connects it to your own files. You can also right-click it on the shelf. An item can have several files, such as every song of an album.
+
+- **Books:** EPUB, PDF, MOBI, AZW3, FB2, DjVu, CBZ, CBR. They open in Obsidian if it, or another plugin, can show them, and otherwise in your reading app.
+- **Music and audiobooks:** MP3, FLAC, M4A, M4B, OGG, Opus, WAV and more, played on the page, one song after the other.
+- **Films:** MP4, MKV, WebM, MOV, AVI and more. Obsidian can't play every film. If it can't, a button opens it in your video player.
+
+Anything longer than ten minutes goes on where you stopped, on that device.
+
+On a computer the files stay where they are, and Raf keeps a link that only works on that computer. Turn on **Copy into the vault** to have them in `Library/Files`. On a phone they are always copied. Raf's own sync sends the links but not the files. Removing a link never deletes a file.
 
 ## Several libraries
 
