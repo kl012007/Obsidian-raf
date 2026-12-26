@@ -1,5 +1,6 @@
-import { App, normalizePath, TAbstractFile, TFile, TFolder } from "obsidian";
+import { App, getFrontMatterInfo, normalizePath, TAbstractFile, TFile, TFolder } from "obsidian";
 import { BookData, codeOf, compact, fold, toEan13, toIsbn13 } from "./book";
+import type { Entry } from "./export";
 import { request } from "./http";
 import { Kind, KIND, toKind } from "./kinds";
 import { Label, labelProps } from "./labels";
@@ -385,10 +386,50 @@ export class Library {
     const raw = this.props(file)?.cover;
     if (typeof raw !== "string" || !raw) return null;
     if (/^https:\/\//.test(raw)) return raw;
-    const link = raw.replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
-    // By path first: Obsidian takes a moment to find links to a new file.
-    const target = this.app.vault.getFileByPath(link) ?? this.app.metadataCache.getFirstLinkpathDest(link, file.path);
+    const target = this.linked(raw, file);
     return target ? this.app.vault.getResourcePath(target) : null;
+  }
+
+  private linked(cover: string, from: TFile): TFile | null {
+    const link = cover.replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
+    // By path first: Obsidian takes a moment to find links to a new file.
+    return this.app.vault.getFileByPath(link) ?? this.app.metadataCache.getFirstLinkpathDest(link, from.path);
+  }
+
+  // Exporting
+
+  /** Every book, film and album, also if two notes are about the same one. */
+  entries(): Entry[] {
+    return this.app.vault.getMarkdownFiles().flatMap((file): Entry[] => {
+      const props = this.owns(file) ? this.props(file) : undefined;
+      const kind = toKind(props?.type);
+      return props && kind ? [{ path: file.path, name: file.basename, kind, props }] : [];
+    });
+  }
+
+  async textOf(path: string): Promise<{ content: string; text: string }> {
+    const file = this.app.vault.getFileByPath(path);
+    const content = file ? await this.app.vault.cachedRead(file) : "";
+    // The card is only a picture of the properties.
+    const text = content.slice(getFrontMatterInfo(content).contentStart).replace(/^```raf\b[\s\S]*?^```[ \t]*$/gm, "").trim();
+    return { content, text };
+  }
+
+  async coverData(path: string): Promise<{ path: string; data: Uint8Array } | undefined> {
+    const file = this.app.vault.getFileByPath(path);
+    const raw = file && this.props(file)?.cover;
+    const target = file && typeof raw === "string" && raw && !/^https?:/.test(raw) ? this.linked(raw, file) : null;
+    return target ? { path: target.path, data: new Uint8Array(await this.app.vault.readBinary(target)) } : undefined;
+  }
+
+  /** Never replaces an earlier one. */
+  async saveExport(title: string, extension: string, data: Uint8Array): Promise<TFile> {
+    const folder = `${this.folder}/Exports`;
+    await this.ensureFolder(folder);
+    for (let n = 1; ; n++) {
+      const path = `${folder}/${title}${n > 1 ? ` ${n}` : ""}.${extension}`;
+      if (!(await this.app.vault.adapter.exists(path))) return this.app.vault.createBinary(path, data.slice().buffer as ArrayBuffer);
+    }
   }
 
   // Syncing

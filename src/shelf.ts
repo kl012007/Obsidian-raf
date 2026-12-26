@@ -91,6 +91,7 @@ export class ShelfView extends BasesView {
       this.config.set("look", spines ? "covers" : "spines");
       this.onDataUpdated();
     });
+    button("download", "Export", () => this.plugin.openExport(all.map((i) => i.file)));
     button("radio-tower", "Scan hub", () => void this.plugin.openHub());
     button("search", "Add by name", () => this.plugin.openSearch());
     button("scan-barcode", "Scan a barcode", () => this.plugin.openScanner(), "raf-main");

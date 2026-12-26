@@ -1,6 +1,7 @@
 import { FuzzySuggestModal, Notice, PaneType, Plugin, TFile } from "obsidian";
 import { BookCard } from "./card";
 import { BookData, toIsbn13 } from "./book";
+import { ExportModal, SavedExportModal } from "./export-modal";
 import { FormModal } from "./form";
 import { HUB, HubView } from "./hub";
 import type { Kind } from "./kinds";
@@ -52,6 +53,16 @@ export default class RafPlugin extends Plugin {
     this.addCommand({ id: "add-by-hand", name: "Add something yourself", callback: () => this.openForm({ source: "", kind: this.lastKind }) });
     this.addCommand({ id: "scan-remote", name: "Open the scanner on connected devices", callback: () => this.sync.askForScanner() });
     this.addCommand({ id: "hub", name: "Open scan hub", callback: () => void this.openHub() });
+    this.addCommand({ id: "export", name: "Export the library", callback: () => this.openExport() });
+    this.addCommand({
+      id: "export-saved",
+      name: "Run a saved export",
+      checkCallback: (checking) => {
+        if (!this.settings.exports.length) return false;
+        if (!checking) new SavedExportModal(this).open();
+        return true;
+      },
+    });
     this.addCommand({ id: "sync", name: "Sync now", callback: () => this.sync.syncNow() });
     this.addBookCommand("refresh", "Fill in this note's missing details", (file) => void this.refresh(file));
     this.addBookCommand("edit", "Edit this note's details and cover", (file) => this.openForm(file));
@@ -157,6 +168,11 @@ export default class RafPlugin extends Plugin {
     // Only books have ISBNs, and a code that isn't one is hardly ever a book's.
     const kind = !code ? this.lastKind : toIsbn13(code) ? "book" : this.lastKind === "book" ? "movie" : this.lastKind;
     new SearchModal(this, query, code, kind).open();
+  }
+
+  /** `shown` is what the shelf shows, if it was opened from there. */
+  openExport(shown?: TFile[]): void {
+    new ExportModal(this, shown).open();
   }
 
   openForm(from: TFile | BookData): void {

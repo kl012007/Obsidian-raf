@@ -67,6 +67,17 @@ export class RafSettingTab extends PluginSettingTab {
     toggle("Hide properties when reading", "The card at the top shows them already. They still appear while editing.", "tidyPages");
     toggle("Save covers in the vault", "Covers then work offline and sync to your other device. Otherwise they load from the web.", "downloadCovers");
 
+    new Setting(el).setName("Export").setHeading();
+    new Setting(el)
+      .setName("Export the library")
+      .setDesc(`To Excel, SQLite, CSV and more. Choose what goes in, and save your choices for next time. The files go to ${library.folder}/Exports.`)
+      .addButton((b) =>
+        b.setButtonText("Export").onClick(() => {
+          (this.app as unknown as { setting: { close(): void } }).setting.close();
+          plugin.openExport();
+        })
+      );
+
     new Setting(el).setName("Scanner").setHeading();
     toggle("Only barcodes", "Ignore QR codes. Turn this off to also read an ISBN from a QR code.", "onlyBarcodes");
     toggle("Keep scanning", "Stay open after each scan, to add a whole pile.", "keepScanning");

@@ -1,3 +1,4 @@
+import { readPlans, SavedPlan } from "./export";
 import type { Kind } from "./kinds";
 import { normalizeSources, Sources } from "./lookup";
 
@@ -19,6 +20,8 @@ export interface RafSettings {
   syncDeletions: boolean;
   /** Experimental: an info window first, then the book, case or sleeve opens before its page does. */
   opening: boolean;
+  /** Exports that can be run again. */
+  exports: SavedPlan[];
 }
 
 const DEFAULTS: RafSettings = {
@@ -35,9 +38,10 @@ const DEFAULTS: RafSettings = {
   autoSync: true,
   syncDeletions: false,
   opening: false,
+  exports: [],
 };
 
 export function readSettings(saved: unknown): RafSettings {
   const s = { ...DEFAULTS, ...(saved as Partial<RafSettings> | null) };
-  return { ...s, keys: { ...s.keys }, templates: { ...DEFAULTS.templates, ...s.templates }, sources: normalizeSources(s.sources) };
+  return { ...s, keys: { ...s.keys }, templates: { ...DEFAULTS.templates, ...s.templates }, sources: normalizeSources(s.sources), exports: readPlans(s.exports) };
 }

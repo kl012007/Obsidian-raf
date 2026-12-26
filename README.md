@@ -9,6 +9,7 @@ Your books, movies and music on a shelf. Scan a barcode, and Raf fills in the ti
 - **Every item is a note**, made from a template that you can change. The shelf is a view for Obsidian's own Bases, so you can filter, sort and group it, or show it as a table.
 - **Many sources at once.** You decide which one ranks higher.
 - **Your own covers and details** for things that no source knows.
+- **Export** to Excel, SQLite, CSV, JSON and more, with only what you choose.
 - **Sync and scan with other devices** over Wi-Fi, with [LAN Link](https://github.com/kl012007/obsidian-lan-link). No account or server.
 
 ## Install
@@ -64,6 +65,25 @@ show: cover, status, progress, rating
 ```
 ````
 
+## Export
+
+Tap the download button on the shelf, or use the command **Export the library**. The file goes to `Library/Exports`.
+
+| Format | Good for |
+| --- | --- |
+| Excel (`.xlsx`) | Excel, Google Sheets, Numbers, LibreOffice. One sheet for each type. |
+| CSV | Almost every other app. You choose commas, semicolons or tabs. |
+| SQLite | A database with a table for each type, also with the covers inside. |
+| JSON | Scripts and other apps. |
+| Web page | Looking at, sharing or printing the list, with small covers if you like. |
+| Markdown | Tables in a note. |
+| Notes | A zip with the notes and covers, to unpack in another vault. |
+| Goodreads, Letterboxd | Their import pages, with your ratings, dates and reviews. |
+
+You choose what goes in: only books, only what you haven't read, only what stands in column 3, or anything else your notes say. You can also pick items one by one, choose which details to include and in which order, and add the covers. Save your choices to run the same export later with the command **Run a saved export**.
+
+Covers that are only a link to the web are not in the file, so keep **Save covers in the vault** on.
+
 ## Other devices
 
 Install LAN Link on each device too and connect them. Raf then keeps the libraries the same.
@@ -114,6 +134,7 @@ Bump `version` in `manifest.json` (and add it to `versions.json`), then push to 
 ## Thanks
 
 - [Kitap](https://github.com/m24ih/obsidian-kitap) (MIT) worked out how to read D&R and Kitapyurdu.
+- [fflate](https://github.com/101arrowz/fflate) (MIT) packs Excel files and zips.
 - [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT) reads the barcodes.
 - Movie data from [TMDB](https://www.themoviedb.org), if you add a key. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
