@@ -8,5 +8,5 @@ import { openLibrary } from "./openlibrary";
 import type { Provider } from "./types";
 
 /** In default rank order. */
-export const PROVIDERS: readonly Provider[] = [kitapyurdu, dr, google, openLibrary, hardcover, apple, inventaire];
+export const PROVIDERS: readonly Provider[] = [dr, kitapyurdu, google, openLibrary, hardcover, inventaire, apple];
 export type { Provider } from "./types";

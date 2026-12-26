@@ -101,7 +101,18 @@ export async function searchText(query: string, opts: LookupOptions): Promise<{ 
     const books = [...g].sort((a, b) => (rank.get(a.source) ?? 0) - (rank.get(b.source) ?? 0));
     return { books, merged: mergeBooks(books).book };
   });
-  return { hits, report };
+  return { hits: relevant(query, hits), report };
+}
+
+/** Best matches first. Some sources answer with anything vaguely similar, which is left out if there are real matches. */
+function relevant(query: string, hits: SearchHit[]): SearchHit[] {
+  const words = fold(query).split(" ").filter(Boolean);
+  const scored = hits.map((hit) => {
+    const text = ` ${hit.books.map((b) => fold([b.title, b.subtitle, b.originalTitle, ...(b.authors ?? [])].join(" "))).join(" ")}`;
+    return { hit, score: words.filter((w) => text.includes(` ${w}`)).length / (words.length || 1) };
+  });
+  const good = scored.some((s) => s.score > 0.6) ? scored.filter((s) => s.score > 0.6) : scored;
+  return good.sort((a, b) => b.score - a.score).map((s) => s.hit);
 }
 
 /** Open catalogues often hold several copies of one record. */

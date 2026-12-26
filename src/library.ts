@@ -77,11 +77,14 @@ export class Library {
   find(book: BookData): TFile | undefined {
     const books = this.books();
     const isbn = toIsbn13(book.isbn);
-    if (isbn) return books.get(isbn);
+    const known = isbn && books.get(isbn);
+    if (known) return known;
     const title = fold(book.title ?? "");
     const author = fold(book.authors?.[0] ?? "");
     return [...books.values()].find((f) => {
       const p = this.props(f);
+      // Another ISBN is another edition, so names only count when one of the two has none.
+      if (isbn && toIsbn13(p?.isbn)) return false;
       return fold(String(p?.title ?? "")) === title && fold(String([p?.authors].flat()[0] ?? "")) === author;
     });
   }
