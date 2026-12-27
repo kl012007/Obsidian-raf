@@ -192,7 +192,7 @@ export class ShelfView extends BasesView {
   }
 
   private item(row: HTMLElement, i: Item, cls: string): HTMLElement {
-    const el = row.createEl("a", { cls: `raf-item ${cls}`, href: i.file.path, attr: { "aria-label": i.by ? `${i.title}\n${i.by}` : i.title } });
+    const el = row.createEl("a", { cls: `raf-item ${cls}`, href: i.file.path, attr: { "aria-label": [i.title, i.by, i.lent ? t`Lent to ${i.lent}` : ""].filter(Boolean).join("\n") } });
     el.addEventListener("click", (e) => {
       e.preventDefault();
       this.press(el, i, e);
@@ -213,6 +213,10 @@ export class ShelfView extends BasesView {
       }
       if (!library.inventory) menu.addItem((m) => m.setTitle(t("Add another copy")).setIcon("copy-plus").setSection("raf-edit").onClick(() => void library.addCopy(i.file)));
       if (!library.inventory) menu.addItem((m) => m.setTitle(t("Tags, price and bill of each copy")).setIcon("receipt").setSection("raf-edit").onClick(() => this.plugin.openPurchases(i.file)));
+      if (!library.inventory) {
+        menu.addItem((m) => m.setTitle(i.lent ? t`Lent to ${i.lent}` : t("Lend")).setIcon("user-round").setSection("raf-edit").onClick(() => this.plugin.openLend(i.file)));
+        if (i.lent) menu.addItem((m) => m.setTitle(t("It's back")).setIcon("undo-2").setSection("raf-edit").onClick(() => void library.lend(i.file, null)));
+      }
       menu.addItem((m) => m.setTitle(t("Link files")).setIcon("paperclip").setSection("raf-edit").onClick(() => this.plugin.openFiles(i.file)));
       menu.addItem((m) => m.setTitle(t("Edit details and cover")).setIcon("pencil").setSection("raf-edit").onClick(() => this.plugin.openForm(i.file)));
       this.app.workspace.trigger("file-menu", menu, i.file, SHELF);
@@ -243,6 +247,7 @@ export class ShelfView extends BasesView {
   private spine(row: HTMLElement, i: Item): void {
     const el = this.item(row, i, "raf-spine");
     draw(el, i).remove(); // only for its colour and shape
+    el.toggleClass("is-lent", !!i.lent);
     el.empty();
     const width = { book: Math.max(24, Math.min(58, 18 + (i.pages || 220) / 14)), movie: i.big ? 40 : 24, music: i.shape === "vinyl" ? 14 : i.big ? 32 : 18 }[KIND[i.kind].like];
     // No two neighbouring books are quite the same height. Cases are.

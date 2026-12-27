@@ -1,5 +1,6 @@
 import { type TFile } from "obsidian";
 import { copiesOf, isBig, Kind, KIND, toKind } from "./kinds";
+import { readLoan } from "./lending";
 import { creators, Library } from "./library";
 import { money } from "./purchase";
 import type { Props } from "./sync-core";
@@ -22,6 +23,8 @@ export interface Look {
   /** In an inventory: how many are left, and what one costs. */
   stock?: number;
   tag?: string;
+  /** Who has it, if it was lent. */
+  lent?: string;
 }
 
 export interface Item extends Look {
@@ -72,9 +75,10 @@ export function itemOf(library: Library, file: TFile): Item {
       stock, ...(sell !== undefined ? { tag: money(sell, library.currency, locale()) } : {}),
     };
   }
+  const loan = readLoan(p);
   return {
     ...lookOf(p, library.title(file), creators(p, kind).join(", "), library.coverSrc(file)),
-    ...look, copies: copiesOf(p), status: String(p.status ?? ""), rating: Number(p.rating) || 0,
+    ...look, ...(loan ? { lent: loan.to } : {}), copies: copiesOf(p), status: String(p.status ?? ""), rating: Number(p.rating) || 0,
     read: p.status === KIND[kind].done ? 1 : total ? Math.min(1, (Number(p.progress) || 0) / total) : 0,
   };
 }
@@ -104,6 +108,7 @@ export function draw(el: HTMLElement, l: Look & { read?: number }): HTMLElement 
   if (badge) face.createDiv({ cls: "raf-badge", text: badge });
   if (l.copies && l.copies > 1) face.createDiv({ cls: "raf-copies", text: `×${l.copies}`, attr: { "aria-label": t`Duplicate: ${l.copies} copies` } });
   if (l.stock !== undefined) face.createDiv({ cls: `raf-copies${l.stock < 1 ? " is-out" : ""}`, text: l.stock < 1 ? t("Sold out") : String(l.stock), attr: { "aria-label": t`${l.stock} in stock` } });
+  if (l.lent) face.createDiv({ cls: "raf-price raf-lent", text: l.lent, attr: { "aria-label": t`Lent to ${l.lent}` } });
   if (l.tag) face.createDiv({ cls: "raf-price", text: l.tag });
   if (l.read && l.read < 1) face.createDiv("raf-read").setCssProps({ "--raf-read": `${l.read * 100}%` });
   return face;

@@ -1171,6 +1171,12 @@ div.raf-search-hit.is-loading {
 .raf-files-add span { display: flex; }
 .raf-files-add svg { width: 15px; height: 15px; }
 
+/* What someone else has */
+.raf-lending { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.raf-lending > button:first-child { margin-inline-start: -8px; }
+.raf-price.raf-lent { background: var(--color-orange); color: #fff; }
+.raf-spine.is-lent { opacity: 0.4; }
+
 /* Price, date and bill */
 .raf-card-copies { flex-wrap: wrap; }
 .raf-card button.raf-paid-edit, .raf-card button.raf-paid-bill, .raf-card button.raf-owned-all {

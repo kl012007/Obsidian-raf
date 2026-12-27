@@ -200,7 +200,7 @@ export function inPeriod(date: string, period: Period, now = new Date()): boolea
 // What an inventory writes on an item
 
 /** What belongs to reading and watching. An inventory doesn't write it on new notes, and doesn't show it. */
-export const TRACKING = ["status", "progress", "progressIn", "rating", "started", "finished", "owned"];
+export const TRACKING = ["status", "progress", "progressIn", "rating", "started", "finished", "owned", "lentTo", "lentOn", "dueBack"];
 export function untracked(props: Props): Props {
   return Object.fromEntries(Object.entries(props).filter(([k]) => !TRACKING.includes(k)));
 }

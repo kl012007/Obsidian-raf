@@ -2,6 +2,7 @@ import { MarkdownRenderChild, Notice, Platform, setIcon, TFile } from "obsidian"
 import { FilesView } from "./files-view";
 import { draw, itemOf } from "./item";
 import { copiesOf, KIND } from "./kinds";
+import { isLate, loanText, readLoan } from "./lending";
 import type RafPlugin from "./main";
 import { cents, parseRate, sumsOf } from "./order";
 import { isBlank, money, parseKey, parseMoney, readPurchase, slotsOf, typedPrice } from "./purchase";
@@ -10,7 +11,7 @@ import type { Props } from "./sync-core";
 import { MOST_PARTS, parseRanges, partsOf, Reach, reachOf, seasonAt, toRanges } from "./track";
 import { capital, locale, t } from "./words";
 
-const PARTS = ["cover", "status", "progress", "rating", "copies", "files"] as const;
+const PARTS = ["cover", "status", "progress", "rating", "copies", "lending", "files"] as const;
 const MOST_CHIPS = 300;
 type PartName = (typeof PARTS)[number];
 
@@ -114,6 +115,23 @@ export class BookCard extends MarkdownRenderChild {
       buy.addEventListener("click", () => this.plugin.openPurchases(this.file));
       if (Object.keys(p).some((k) => parseKey(k))) drawPurchases(main.createDiv("raf-paid-list"), this.plugin, this.file, p);
     }
+    this.lending(main, p);
+  }
+
+  /** Who has it now. That always shows, or it would be forgotten. */
+  private lending(main: HTMLElement, p: Props): void {
+    const loan = readLoan(p);
+    if (!loan && !this.show.includes("lending")) return;
+    const row = main.createDiv("raf-lending");
+    if (loan) row.createSpan({ cls: `raf-tag${isLate(loan) ? " is-double" : ""}`, text: loanText(loan) });
+    const button = (icon: string, text: string, run: () => void) => {
+      const b = row.createEl("button", { cls: "raf-paid-edit" });
+      setIcon(b.createSpan(), icon);
+      b.createSpan({ text });
+      b.addEventListener("click", run);
+    };
+    if (loan) button("undo-2", t("It's back"), () => void this.plugin.libraryOf(this.file).lend(this.file, null).catch((e) => new Notice(t`Couldn't save it: ${(e as Error).message}`)));
+    button(loan ? "pencil" : "user-round", loan ? t("Change") : t("Lend it"), () => this.plugin.openLend(this.file));
   }
 
   /** In an inventory: how many there are and what one costs, instead of everything about reading. */

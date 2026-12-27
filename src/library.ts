@@ -6,6 +6,7 @@ import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBo
 import { copiesOf, isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
 import { ITEM, LibraryConfig, MAIN, readUse, TEMPLATES, Use } from "./libraries";
 import { Label, labelProps } from "./labels";
+import { type Loan, withLoans, writeLoan } from "./lending";
 import { byUrl, completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
 import { Order, ORDER, orderProps, readOrder, soldIn, untracked } from "./order";
 import { keyFor, parseKey, Purchase, readPurchase, removeCopy, slotsOf, writePurchases } from "./purchase";
@@ -542,6 +543,13 @@ export class Library {
       if (now) fm.owned = now;
       else delete fm.owned;
     });
+  }
+
+  /** Notes who has it now, or that it is back. */
+  async lend(file: TFile, loan: Loan | null): Promise<void> {
+    await this.app.fileManager.processFrontMatter(file, (fm: Props) => writeLoan(fm, loan));
+    const base = loan && this.app.vault.getFileByPath(this.basePath);
+    if (base && !this.inventory && withLoans(await this.app.vault.read(base)) !== (await this.app.vault.read(base))) await this.app.vault.process(base, withLoans);
   }
 
   /** Links files, such as an e-book, to a note. The files themselves stay as they are. */
