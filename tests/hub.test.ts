@@ -96,11 +96,11 @@ describe("a hub with two scanners", () => {
     expect(all().map((d) => props(d).isbn)).toEqual([undefined, undefined, undefined]);
   });
 
-  it("makes no second note when a note whose ISBN was taken away is sent twice in a row", async () => {
+  it("makes no second note when a note whose ISBN was taken away arrives twice in a row", async () => {
     await hub.write(PATH, note({ bookId: "u1" }));
     await wait();
     links[0].lose = (m, from) => {
-      if (m.t === "book" && from === 0) links[0].inject(0, m);
+      if (from === 0) links[0].inject(0, m);
       return false;
     };
     await hub.write(PATH, note({ isbn: undefined, bookId: "u1" }));

@@ -222,7 +222,6 @@ export class Device {
   private plugin: any;
   private withLink: object;
   readonly storage: Map<string, string>;
-  private intervals: number[] = [];
 
   /** Several links make it a hub, with a LAN Link that knows about more than one device. */
   constructor(link: Link | Link[] | null, side: number, settings: Partial<RafSettings> & { folder?: string } = {}, storage: Record<string, unknown> = {}) {
@@ -252,7 +251,9 @@ workspace: { on: () => ({}) },
     [this.library] = this.libraries;
     const device = this;
     this.plugin = {
-      app: this.app, registerEvent() {}, register() {}, registerInterval: (id: number) => this.intervals.push(id),
+      app: this.app, registerEvent() {}, register() {},
+      // Only looks for a LAN Link that is turned on later, and makes the tests take much longer.
+      registerInterval: (id: number) => window.clearInterval(id),
       manifest: { id: "raf" }, settings: this.settings, openScanner: this.openScanner, openSearch: this.openSearch, libraries: this.libraries,
       get library() {
         return this.libraryById(device.current);
@@ -303,7 +304,6 @@ workspace: { on: () => ({}) },
   }
 
   stop(): void {
-    this.intervals.splice(0).forEach((id) => window.clearInterval(id));
     this.syncs.forEach((s) => s.detach());
   }
   /** Sends something as Raf, without checking it. */
