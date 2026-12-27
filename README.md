@@ -232,6 +232,7 @@ Turn it on under Settings → Raf → Experimental. Tapping something on the she
 ## Tested so far
 
 - Tested with up to three desktop Obsidian instances, some in mobile mode, on a simulated network. **Not yet tested on physical phones.**
+- The sync of 2.1, which is part of LAN Link now, was tested between two Obsidian instances on one computer, with a LAN Link changed to accept that computer's address: a new book, changes to the same book on both, a deletion, turning the plugins off and on, and updating both from Raf 2.0. Lending, series and three devices were only tested automatically with it.
 - Tested against the real services: D&R, Open Library, Inventaire, Apple, Deezer, MusicBrainz, AniList, Kitsu, TVmaze and Grand Comics Database.
 - Lending was only tested automatically, not in Obsidian itself.
 - **Not tested against the real services yet:** Kitapyurdu, Google Books without a key, Wikidata and UPCitemdb refused the test server, and Hardcover, TMDB and Comic Vine need a key.
