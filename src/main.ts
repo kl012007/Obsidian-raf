@@ -9,6 +9,7 @@ import { HUB, HubView } from "./hub";
 import { ImportModal } from "./import-modal";
 import { isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
 import { checkFolder, LibraryConfig, MAIN, Offer } from "./libraries";
+import { LendModal } from "./lend-modal";
 import { bookId, Library } from "./library";
 import { LibraryModal, SwitchModal } from "./library-modal";
 import type { LookupOptions } from "./lookup";
@@ -162,6 +163,7 @@ export default class RafPlugin extends Plugin {
     this.addBookCommand("refresh", t("Fill in this note's missing details"), (file) => void this.refresh(file));
     this.addBookCommand("edit", t("Edit this note's details and cover"), (file) => this.openForm(file));
     this.addBookCommand("purchase", t("Tags, price and bill of each copy"), (file) => this.openPurchases(file), (library) => !library.inventory);
+    this.addBookCommand("lend", t("Lend this, or note that it's back"), (file) => this.openLend(file), (library) => !library.inventory);
     this.addBookCommand("sell", t("Sell this"), (file) => this.openOrder(file), (library) => library.inventory);
     this.addBookCommand("files", t("Link files to this note"), (file) => this.openFiles(file));
     this.addBookCommand("template", t("Add a template to this note"), (file) =>
@@ -452,6 +454,10 @@ export default class RafPlugin extends Plugin {
 
   openPurchases(file: TFile): void {
     new PurchaseModal(this, file).open();
+  }
+
+  openLend(file: TFile): void {
+    new LendModal(this, file).open();
   }
 
   openFiles(file: TFile): void {

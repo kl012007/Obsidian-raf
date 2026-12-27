@@ -21,6 +21,7 @@ export const TR: Record<string, string> = {
   Title: "Başlık", Subtitle: "Alt başlık", "Original title": "Orijinal ad", Authors: "Yazarlar", Directors: "Yönetmenler", Creators: "Yaratıcılar", Artists: "Sanatçılar",
   Translator: "Çevirmen", Translators: "Çevirmenler", Cast: "Oyuncular", Year: "Yıl", Pages: "Sayfa sayısı", Minutes: "Süre (dakika)", Format: "Biçim", Discs: "Disk sayısı",
   Edition: "Baskı", ISBN: "ISBN", Barcode: "Barkod", Language: "Dil", Genres: "Türler", Type: "Tür", "Type||column": "Medya türü", Status: "Durum", Rating: "Puan", Progress: "İlerleme",
+  "Lent to": "Ödünç alan", "Lent on": "Ödünç verildiği tarih", "Due back": "Geri gelecek", "Lent out": "Ödünç verilenler",
   Started: "Başlangıç tarihi", Finished: "Bitiş tarihi", Added: "Eklendi", Description: "Açıklama", Review: "İnceleme", Notes: "Notlar", Note: "Not adı", Text: "Metin",
   Cover: "Kapak", Covers: "Kapaklar", Link: "Bağlantı", "Bigger case": "Büyük kutu", Copies: "Kopya sayısı", Price: "Fiyat", Currency: "Para birimi", "Date bought": "Alış tarihi", Bought: "Alındığı tarih",
   Bill: "Fatura", Difference: "Etiketler", "Tags of copy 1": "1. kopyanın etiketleri", "Tags of the copy": "Kopyanın etiketleri", "Raf ID": "Raf kimliği", Owned: "Sahip olunanlar", Files: "Dosyalar", Shelves: "Raflar",
@@ -57,6 +58,8 @@ export const TR: Record<string, string> = {
   "Count by": "Sayma birimi", "One {0} back": "Bir {0} geri", "Last {0}": "Son {0}", "Next {0}": "Sonraki {0}",
   "{0}{1} {2} on your shelf{3}": "Rafınızda {0}{1} {2}{3}", " of {0}": " / {0}", " · {0} missing": " · {0} eksik", "Such as 1-12, 15": "Örneğin 1-12, 15", "{0} you have": "Sahip olunan {0}",
   "I have them all": "Hepsi bende var", "Page reached": "Gelinen sayfa",
+  Lend: "Ödünç ver", "Lend it": "Ödünç ver", "Lend {0}": "Ödünç ver: {0}", "Lent to {0}": "Ödünç alan: {0}", "Lent to {0} since {1}": "Ödünç alan: {0}, {1}", "back by {0}": "geri gelecek: {0}", "It's back": "Geri geldi",
+  "Say who borrows it.": "Kimin ödünç aldığını yazın.", "Lend this, or note that it's back": "Bunu ödünç ver veya geri geldiğini yaz",
   Signed: "İmzalı", "First edition": "İlk baskı", "Limited edition": "Sınırlı baskı", Sealed: "Ambalajında", Gift: "Hediye", Damaged: "Hasarlı",
   "Another tag": "Başka etiket", "Add this tag": "Bu etiketi ekle", "Copy {0}: {1}": "{0}. kopya: {1}",
 

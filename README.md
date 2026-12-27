@@ -13,6 +13,7 @@ Your books, comics, manga, movies, series, anime and music on a shelf. Scan a ba
 - **Many sources at once.** You decide which one ranks higher.
 - **Things without a barcode**, such as old books, or whole series: tick the volumes you have, and keep track of the episode, issue or chapter you are at.
 - **Tags, price, date and a photo of the bill** for each copy.
+- **Lending:** see who has your books, since when, and until when.
 - **Sell things:** turn a library into an inventory with stock, prices and VAT, and take orders on every linked phone.
 - **Your own files:** link an e-book, songs or a film, and read, listen or watch from its page.
 - **Your own covers and details** for things that no source knows.
@@ -80,17 +81,23 @@ Tap **Add tags, price or bill** on an item's page. Each copy has its own tags th
 
 A library can have its own currency, which new prices in it start with. Choose it when you make the library, or change it later.
 
+## Lending
+
+Press **Lend it** on an item's page, or right-click it on the shelf, and write down who borrows it and, if you like, when it should be back. Its cover then has the name on it, and turns up when you search for `lent:ayşe`. Once something is lent, the library also gets the table **Lent out**. When you get it back, press **It's back**.
+
+In the notes these are the properties `lentTo`, `lentOn` and `dueBack`. One item can be lent to one person at a time, also if you have several copies.
+
 ## Pages and templates
 
 Raf makes a `Library` folder with `Library.base`, your notes, covers and `Templates`. Change the templates, or add your own, for a review, a reading log or anything else. Settings has a default for each kind, and the command **Add a template to this note** extends a single note without losing what you wrote.
 
 You can use placeholders such as `{{title}}`, `{{authors}}`, `{{description}}` and `{{tracks}}`. The settings list them all.
 
-This block shows the cover, status, progress and rating. Leave out what you don't want:
+This block shows the cover, status and everything else about an item. Leave out what you don't want:
 
 ````markdown
 ```raf
-show: cover, status, progress, rating
+show: cover, status, progress, rating, copies, lending, files
 ```
 ````
 
@@ -230,6 +237,7 @@ Turn it on under Settings → Raf → Experimental. Tapping something on the she
 
 - Tested with up to three desktop Obsidian instances, some in mobile mode, on a simulated network. **Not yet tested on physical phones.**
 - Tested against the real services: D&R, Open Library, Inventaire, Apple, Deezer, MusicBrainz, AniList, Kitsu, TVmaze and Grand Comics Database.
+- Lending was only tested automatically, not in Obsidian itself.
 - **Not tested against the real services yet:** Kitapyurdu, Google Books without a key, Wikidata and UPCitemdb refused the test server, and Hardcover, TMDB and Comic Vine need a key.
 
 ## Important Notice

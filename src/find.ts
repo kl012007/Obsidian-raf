@@ -47,7 +47,7 @@ export function toDoc(entry: Entry): Doc {
     codes: [flat(p.isbn), flat(p.barcode)].map((c) => toCode(c) ?? c.replace(/[^\dXx]/g, "")).filter(Boolean),
   };
 }
-const KNOWN: Record<string, 1> = { publisher: 1, studio: 1, label: 1, year: 1, format: 1, edition: 1, language: 1, genres: 1, status: 1, cast: 1, translators: 1, pages: 1, minutes: 1, rating: 1, discs: 1, started: 1, finished: 1 };
+const KNOWN: Record<string, 1> = { publisher: 1, studio: 1, label: 1, year: 1, format: 1, edition: 1, language: 1, genres: 1, status: 1, cast: 1, translators: 1, pages: 1, minutes: 1, rating: 1, discs: 1, started: 1, finished: 1, lentTo: 1, lentOn: 1, dueBack: 1 };
 
 // What someone typed
 
@@ -65,7 +65,7 @@ const FIELDS: Record<string, string> = {
   title: "title", name: "title", ad: "title", baslik: "title", author: "@by", by: "@by", director: "@by", artist: "@by", yazar: "@by", yonetmen: "@by", sanatci: "@by",
   publisher: "@maker", studio: "@maker", yayinevi: "@maker", genre: "genres", tur: "genres", year: "year", yil: "year", isbn: "@code", barcode: "@code", barkod: "@code",
   status: "status", durum: "status", rating: "rating", stars: "rating", puan: "rating", language: "language", lang: "language", dil: "language", translator: "translators", cevirmen: "translators",
-  type: "type", tip: "type", copies: "copies", kopya: "copies", tag: "@tags", tags: "@tags", etiket: "@tags", difference: "@tags",
+  type: "type", tip: "type", copies: "copies", kopya: "copies", tag: "@tags", tags: "@tags", etiket: "@tags", lent: "lentTo", odunc: "lentTo", difference: "@tags",
 };
 
 export function parse(query: string): Term[] {

@@ -50,7 +50,7 @@ export interface ImportSheet extends Sheet {
 export const TARGETS: Record<string, string> = {
   title: "Title", subtitle: "Subtitle", originalTitle: "Original title", creator: "Author, director or artist", moreCreators: "More authors", translators: "Translator", cast: "Cast",
   maker: "Publisher, studio or label", year: "Year", pages: "Pages", minutes: "Minutes", format: "Format", discs: "Discs", edition: "Edition", code: "ISBN or barcode", language: "Language",
-  genres: "Genres", type: "Type", status: "Status", shelves: "Shelves or tags", rating: "Rating", progress: "Progress", started: "Started", finished: "Finished", added: "Added",
+  genres: "Genres", type: "Type", status: "Status", shelves: "Shelves or tags", rating: "Rating", progress: "Progress", started: "Started", finished: "Finished", lentTo: "Lent to", lentOn: "Lent on", dueBack: "Due back", added: "Added",
   description: "Description", review: "Review", notes: "Notes", body: "Text of the note", cover: "Cover", url: "Link", big: "Bigger case", copies: "Copies", price: "Price", currency: "Currency", bought: "Date bought", difference: "Tags of the copy", bookId: "Raf ID",
   stock: "In stock", sellPrice: "Sell price", buyPrice: "Buy price", vat: "VAT",
 };
@@ -82,6 +82,9 @@ const NAMES: Record<string, string> = Object.fromEntries(
     progress: "progress|current page|ilerleme|kalinan sayfa",
     started: "started|date started|start date|baslama tarihi|baslangic|baslangic tarihi",
     finished: "finished|date read|last date read|date finished|finish date|end date|watched date|watcheddate|date watched|bitis tarihi|bitirme tarihi|okuma tarihi|izleme tarihi",
+    lentTo: "lent to|loaned to|borrower|borrowed by|odunc verilen|odunc alan",
+    lentOn: "lent on|date lent|loan date|date loaned|odunc tarihi",
+    dueBack: "due back|due date|return date|geri gelecek",
     added: "added|date added|created|entry date|eklenme tarihi|eklendi",
     description: "description|summary|synopsis|blurb|aciklama|ozet|arka kapak",
     review: "review|my review|inceleme|yorum|yorumum",
@@ -330,7 +333,7 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
   let bad = 0;
   const columnsFor = (field: string) => fields.flatMap((f, i) => (f === field ? [i] : []));
   const values = (field: string) => columnsFor(field).flatMap((i) => rows.map((r) => r[i]));
-  const day = Object.fromEntries(["started", "finished", "added", "bought"].map((f) => [f, dayReader(values(f))]));
+  const day = Object.fromEntries(["started", "finished", "lentOn", "dueBack", "added", "bought"].map((f) => [f, dayReader(values(f))]));
   const rating = ratingReader(values("rating"), from);
   const lastFirst = isLastFirst(values("creator"), from);
 
@@ -405,7 +408,8 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     put("difference", list("difference"));
     put("rating", rating(get("rating")));
     put("progress", number("progress"));
-    for (const f of ["started", "finished", "added", "bought"]) put(f, day[f](get(f)));
+    put("lentTo", text("lentTo"));
+    for (const f of ["started", "finished", "lentOn", "dueBack", "added", "bought"]) put(f, day[f](get(f)));
     const shelves = list("shelves") ?? [];
     const role = roleOf(get("status")) ?? shelves.map(roleOf).find(Boolean) ?? null;
     if (role) props.status = statusFor(role, kind);

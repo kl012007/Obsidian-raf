@@ -17,7 +17,7 @@ const MOST = 80;
 const PLAIN = new Set([
   "type", "title", "subtitle", "originalTitle", "authors", "directors", "artists", "translators", "cast", "publisher", "studio", "label", "year", "pages", "minutes", "format", "discs", "edition", "big",
   "sellPrice", "buyPrice", "received", "stock", "vat", "soldAs",
-  "isbn", "barcode", "bookId", "language", "genres", "cover", "url", "added", "status", "rating", "progress", "started", "finished", "copies", "files", "shelves", "series", "volume", "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "owned", "progressIn", "creators", "network", "tags", "aliases", "cssclasses",
+  "isbn", "barcode", "bookId", "language", "genres", "cover", "url", "added", "status", "rating", "progress", "started", "finished", "lentTo", "lentOn", "dueBack", "copies", "files", "shelves", "series", "volume", "volumes", "issues", "chapters", "seasons", "episodes", "episodesPerSeason", "owned", "progressIn", "creators", "network", "tags", "aliases", "cssclasses",
 ]);
 
 /** Where something stands, or whatever else the user wrote on it. */
@@ -169,7 +169,7 @@ export class FindModal extends Modal {
     if (copies > 1) tags.createSpan({ cls: "raf-tag is-double", text: t`Duplicate: ${copies} copies` });
     if (doubles.some((d) => d.entries.length > 1)) tags.createSpan({ cls: "raf-tag is-double", text: t("Duplicate: in several notes") });
     const goods = item.stock === undefined ? [] : [item.tag, t`${item.stock} in stock`];
-    for (const tag of [...goods, ...differences(entry.props), t(item.status), placeOf(entry.props), code]) if (tag) tags.createSpan({ cls: "raf-tag", text: tag });
+    for (const tag of [...goods, ...differences(entry.props), item.lent ? t`Lent to ${item.lent}` : "", t(item.status), placeOf(entry.props), code]) if (tag) tags.createSpan({ cls: "raf-tag", text: tag });
     row.addEventListener("click", (e) => {
       this.close();
       void this.plugin.openBook(file, Keymap.isModEvent(e));
