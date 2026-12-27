@@ -23,7 +23,7 @@ Your books, comics, manga, movies, series, anime and music on a shelf. Scan a ba
 
 ## Install
 
-Needs Obsidian 1.11.4 or newer.
+Needs Obsidian 1.11.4 or newer, with the core plugin **Bases** turned on.
 
 **With BRAT (easiest, and works on iPhone):** install the BRAT community plugin, choose **Add beta plugin**, enter `kl012007/Obsidian-raf`, then turn on **Raf** under Settings → Community plugins.
 
@@ -123,6 +123,8 @@ Every device needs Raf 1.4 for this. Older versions keep syncing the first libra
 ## Selling: inventories and orders
 
 ![Stock, an order and the list of orders on a phone](docs/orders.png)
+
+If you only want to run a store, [Store Inventory](https://github.com/kl012007/obsidian-store-inventory) was made from this part of Raf, and has more for it, such as low stock and VAT by category. Both can be used in the same vault.
 
 Turn on **Inventory** when you make a library, or later with the pencil next to it in the settings. An inventory counts stock and takes orders. It has no reading status, progress or rating. You can turn it off again: nothing you noted is lost, it is only not shown.
 
