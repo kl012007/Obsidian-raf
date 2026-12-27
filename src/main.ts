@@ -102,17 +102,12 @@ export default class RafPlugin extends Plugin {
         if (library) this.choose(library.id);
       }));
     });
-    // "lan-link:ready" is LAN Link's own event, so it isn't in Obsidian's types.
-    this.registerEvent((this.app.workspace.on as (name: string, cb: () => void) => ReturnType<typeof this.app.workspace.on>)("lan-link:ready", () => this.syncs.forEach((s) => s.attach())));
   }
 
   onunload(): void {
     this.scanner?.close();
     this.order?.close();
-    for (const sync of this.syncs.values()) {
-      sync.flush();
-      sync.detach();
-    }
+    for (const sync of this.syncs.values()) sync.detach();
     for (const l of this.libraries) l.stop();
   }
 
@@ -188,6 +183,7 @@ export default class RafPlugin extends Plugin {
   async save(change: Partial<RafSettings>): Promise<void> {
     Object.assign(this.settings, change);
     if (change.libraries) this.arrange(true);
+    this.syncs.forEach((s) => s.configure());
     this.tidy();
     // Older versions, which may share this file, only know one library.
     const { folder, templates } = this.settings.libraries[0];
@@ -235,7 +231,6 @@ export default class RafPlugin extends Plugin {
     checkFolder(next.folder, libraries.filter((l) => l.id !== next.id));
     // Other devices must not take a half moved library for one that lost its notes.
     const sync = this.syncs.get(next.id);
-    sync?.flush();
     sync?.detach();
     try {
       await save();
@@ -251,7 +246,6 @@ export default class RafPlugin extends Plugin {
   /** Moves notes that no library has into this one. */
   async gather(library: Library, folder: string): Promise<void> {
     const sync = this.syncs.get(library.id);
-    sync?.flush();
     sync?.detach();
     try {
       const n = await library.moveFrom(folder);

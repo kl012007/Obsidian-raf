@@ -11,7 +11,7 @@ import { byUrl, completeHit, lookupCode, LookupOptions, SearchHit, SourceReport 
 import { Order, ORDER, orderProps, readOrder, soldIn, untracked } from "./order";
 import { keyFor, parseKey, Purchase, readPurchase, removeCopy, slotsOf, writePurchases } from "./purchase";
 import type { RafSettings } from "./settings-data";
-import { BookRecord, Index, Props, safeName, same, stampOf } from "./sync-core";
+import { BookRecord, Props, safeName } from "./sync-core";
 import { applyTemplate, itemProps, joinNote, render, splitNote, starter, STARTER_TEMPLATES, today } from "./template";
 import { reachOf, parseRanges, toRanges } from "./track";
 import { inLanguage, t } from "./words";
@@ -1009,42 +1009,33 @@ export class Library {
     return { id, name: file.basename, props, body, mtime: file.stat.mtime };
   }
 
-  async stamps(): Promise<Index> {
-    const out: Index = {};
-    for (const id of this.books().keys()) {
-      const r = await this.record(id).catch(() => null); // A note with broken properties is left alone.
-      if (r) out[id] = stampOf(r);
-    }
-    return out;
-  }
-
   /**
-   * Saves a synced book. `combine` gets the note as it is at that very moment, so nothing typed meanwhile is lost.
-   * `was` is the id it had before, if it changed. Also returns the pictures that are missing here.
+   * Saves a synced note over the one with the id `from`, or as a new one. `fits` gets the note as it is at that very
+   * moment: if it says no, nothing is written, so nothing typed meanwhile is lost. Also returns the pictures that are
+   * missing here.
    */
-  async save(theirs: BookRecord, combine: (mine: BookRecord) => BookRecord, was?: string): Promise<{ saved: BookRecord; changed: boolean; missing: Sent[] }> {
-    const existing = () => this.books().get(theirs.id) ?? (was ? this.books().get(was) : undefined);
-    const file = existing() ?? (await this.make(existing, theirs.props.type === ORDER ? ORDER : (toKind(theirs.props.type) ?? "book"), theirs.name, undefined, joinNote(this.localProps(theirs), theirs.body))).old;
-    let saved = theirs;
-    let changed = true;
-    if (file) {
-      await this.app.vault.process(file, (note) => {
-        const mine = this.toRecord(theirs.id, file, note);
-        saved = combine(mine);
-        // Each property may come from another side, but these all follow from the order itself.
-        const order = readOrder(saved.props);
-        if (order) saved = { ...saved, props: { ...orderProps(order, saved.props), data: saved.props.data } };
-        changed = !same(stampOf(saved), stampOf(mine));
+  async save(theirs: BookRecord, from: string, fits: (mine: BookRecord) => boolean): Promise<{ file: TFile; missing: Sent[] } | null> {
+    const existing = () => this.books().get(from) ?? this.books().get(theirs.id);
+    const kind = theirs.props.type === ORDER ? ORDER : (toKind(theirs.props.type) ?? "book");
+    const here = existing();
+    const { made, old }: { made?: TFile; old?: TFile } = here ? { old: here } : await this.make(existing, kind, theirs.name, undefined, joinNote(this.localProps(theirs), theirs.body));
+    let fit = true;
+    if (old) {
+      await this.app.vault.process(old, (note) => {
+        fit = fits(this.toRecord(from, old, note));
+        if (!fit) return note;
         const { stock } = splitNote(note).props;
-        return changed ? joinNote({ ...this.localProps(saved), ...(this.inventory && stock !== undefined ? { stock } : {}) }, saved.body) : note;
+        return joinNote({ ...this.localProps(theirs), ...(this.inventory && stock !== undefined ? { stock } : {}) }, theirs.body);
       });
-      const [old, id] = [bookId(this.props(file)), bookId(saved.props)];
-      if (old && id && old !== id) this.renamed.set(file, { old, id });
+      const [before, id] = [bookId(this.props(old)), bookId(theirs.props)];
+      if (fit && before && id && before !== id) this.renamed.set(old, { old: before, id });
     }
     this.changed();
+    const file = made ?? old;
+    if (!fit || !file) return null;
     const missing: Sent[] = [];
-    if (changed) for (const p of sentPictures(saved.props)) if (!(await this.app.vault.adapter.exists(`${p.bill ? this.bills : this.covers}/${p.name}`))) missing.push(p);
-    return { saved, changed, missing };
+    for (const p of sentPictures(theirs.props)) if (!(await this.app.vault.adapter.exists(`${p.bill ? this.bills : this.covers}/${p.name}`))) missing.push(p);
+    return { file, missing };
   }
 
   private localProps(props: BookRecord): Props {
@@ -1052,9 +1043,13 @@ export class Library {
     return here.length ? { ...props.props, ...(Object.fromEntries(here) as Props) } : props.props;
   }
 
+  /** Whether this note is there, and in this library. */
+  has(file: TFile): boolean {
+    return this.app.vault.getFileByPath(file.path) === file && this.owns(file);
+  }
   /** Whether a note is still there but can't be recognised, for example because its properties have a typing mistake. */
   unreadable(file: TFile): boolean {
-    return this.app.vault.getFileByPath(file.path) === file && this.owns(file) && !bookId(this.props(file));
+    return this.has(file) && !bookId(this.props(file));
   }
 
   async trash(id: string): Promise<void> {

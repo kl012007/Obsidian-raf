@@ -125,8 +125,6 @@ Commands, imports and exports use the library that you looked at last, and their
 
 If you change a library's folder in the settings, everything in it moves along. If you rename the folder in Obsidian, Raf follows. Should a library ever look in the wrong folder, its shelf says where the notes are, and **Show them again** brings them back. The settings list such folders too.
 
-Every device needs Raf 1.4 for this. Older versions keep syncing the first library.
-
 ## Selling: inventories and orders
 
 ![Stock, an order and the list of orders on a phone](docs/orders.png)
@@ -200,21 +198,19 @@ Covers that are only a link to the web are not in the file, so keep **Save cover
 
 ## Other devices
 
-Install LAN Link on each device too and connect them. Raf then keeps the libraries the same.
+Install [LAN Link](https://github.com/kl012007/obsidian-lan-link) 1.0.0 or newer on each device too and connect them. Raf then keeps the libraries the same. Every device needs Raf 2.1 or newer for this.
 
 - If both devices changed a note, the text of both is kept.
 - Deletions are only followed if you turn that on. They go to the trash.
 - Notes you move out of the library folder stay on the other device.
-- Comics, manga, series and anime only go to devices with Raf 1.6 or newer, and orders to 2.0 or newer.
+- If the connection drops, Raf goes on where it was once the devices are connected again.
 - Prices and photos of bills are synced too. Leave a library on one device if others shouldn't see them.
-- If the ISBN of one book is changed on several devices at the same time, you can end up with two notes for it.
 
 ### Scan hub
 
 ![The scan hub](docs/hub.png)
 
-Use several phones as scanners for one library at the same time. This needs LAN Link 0.4.0 or newer on the device with the library.
-
+Use several phones as scanners for one library at the same time.
 1. Connect each phone to that device in LAN Link.
 2. Open **Scan hub** there and choose **Open the scanners**.
 3. Scan.

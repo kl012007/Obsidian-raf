@@ -125,29 +125,15 @@ describe("in the library", () => {
     expect(made).toContain('        - note.type == "manga"\n');
   });
 
-  it("aren't sent to a device whose Raf doesn't know them", async () => {
+  it("sync like every other kind", async () => {
     const link = new Link();
     const [a, b] = [new Device(link, 0), new Device(link, 1)];
-    // What 1.5 says when it connects.
-    const old = b.sync as unknown as { greet(peer: object, re: boolean): void; send(peer: object, m: object): void; me: string };
-    old.greet = (peer, re) => old.send(peer, { t: "hello", v: 1, from: old.me, auto: true, re });
     await a.write("Library/Manga/Berserk.md", '---\ntype: "manga"\ntitle: "Berserk"\nbookId: "u1"\n---\n');
-    await a.write("Library/Books/T.md", `---\ntype: "book"\ntitle: "T"\nisbn: "${ISBN}"\n---\n`);
     link.set(true);
     await wait();
-    a.sync.syncNow();
+    await b.write("Library/Manga/Berserk.md", '---\ntype: "manga"\ntitle: "Berserk"\nbookId: "u1"\nrating: 5\n---\n');
     await wait();
-    await a.write("Library/Manga/Berserk.md", '---\ntype: "manga"\ntitle: "Berserk"\nbookId: "u1"\nrating: 5\n---\n');
-    await wait();
-    expect(b.notes()).toEqual(["Library/Books/T.md"]);
-    // After its update everything arrives.
-    delete (b.sync as unknown as { greet?: unknown }).greet;
-    link.set(false);
-    await wait();
-    link.set(true);
-    await wait();
-    expect(b.notes()).toEqual(["Library/Books/T.md", "Library/Manga/Berserk.md"]);
-    expect(props(b, "Library/Manga/Berserk.md").rating).toBe(5);
+    expect(props(a, "Library/Manga/Berserk.md").rating).toBe(5);
     for (const d of [a, b]) d.sync.detach();
   });
 });

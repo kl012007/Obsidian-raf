@@ -105,7 +105,7 @@ describe("syncing several libraries", () => {
     await a.write("Comics/Books/T.md", note());
     await wait();
     expect(b.notes()).toEqual([]);
-    expect(link.sent.filter((s) => s.channel === "raf/comics" && s.m.t !== "hello")).toEqual([]);
+    expect(link.sent.filter((s) => s.channel === "raf/comics" && s.m.type !== "hello")).toEqual([]);
     expect(b.sync.offers).toEqual([{ id: "comics", name: "Comics", sync: true, from: "Device 0" }]);
     expect(a.sync.offers).toEqual([]);
   });
@@ -173,14 +173,15 @@ describe("scanning for another device", () => {
   it("adds nothing if that library is gone", async () => {
     await pair([main, comics], [main]);
     b.sync.sendScansTo(b.sync.ready[0]);
-    link.inject(1, { t: "scan", code: X, k: "k", labels: { n: 0, list: [] }, lib: "gone" });
+    const answer = vi.spyOn(b.sync as any, "scanAnswer");
+    b.tell("scan", { code: X, k: "k", labels: { n: 0, list: [] }, lib: "gone" });
     await wait();
     expect(a.notes()).toEqual([]);
-    expect(link.sent.at(-1)?.m).toMatchObject({ t: "scanned", state: "failed" });
+    expect(answer.mock.calls.at(-1)?.[1]).toMatchObject({ k: "k", state: "failed" });
   });
-  it("goes to the first one from older versions, which can't choose", async () => {
+  it("goes to the first one if none was chosen", async () => {
     await pair([main, comics], [main]);
-    link.inject(1, { t: "scan", code: X, k: "k", labels: { n: 0, list: [] } });
+    b.tell("scan", { code: X, k: "k", labels: { n: 0, list: [] } });
     await wait();
     expect(a.notes()).toEqual([`Library/Books/Book ${X}.md`]);
   });

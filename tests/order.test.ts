@@ -272,22 +272,6 @@ describe("two devices that sell", () => {
     expect(now[0]).toMatchObject({ status: "cancelled", cash: 100 });
     expect(now[0]).not.toHaveProperty("card");
   });
-  it("doesn't send orders to a version that can't read them", async () => {
-    link.set(false);
-    link.lose = (m) => m.t === "hello";
-    link.set(true);
-    const from = b.sync.me;
-    link.inject(1, { t: "hello", v: 1, from, auto: true, re: false, kinds: ["book", "movie", "music"] });
-    await wait();
-    link.sent = [];
-    await a.library.saveOrder(order());
-    await wait();
-    link.inject(1, { t: "index", books: {}, dead: {}, tags: {}, back: {}, reply: true });
-    await wait();
-    const sent = JSON.stringify(link.sent.filter((s) => s.from === 0).map((s) => s.m));
-    expect(sent).not.toContain(order().id);
-    expect(sent).toContain(X);
-  });
   it("asks another device to take orders", async () => {
     a.sync.askForOrders(a.library);
     await wait();
