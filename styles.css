@@ -1108,6 +1108,8 @@ div.raf-search-hit.is-loading {
 /* Importing */
 .modal button.raf-import-choose { gap: var(--size-4-2); width: 100%; height: 44px; margin-bottom: var(--size-4-2); }
 .raf-import-choose span { display: flex; }
+.raf-import-special { margin-bottom: var(--size-4-4); padding-inline-start: var(--size-4-4); border-inline-start: 2px solid var(--background-modifier-border); }
+.raf-import-special .setting-item:first-child { padding-top: 0; }
 .raf-import-paste { width: 100%; min-height: 110px; resize: vertical; }
 .raf-export-foot { gap: var(--size-4-2); }
 .modal .raf-export-foot button { min-width: 6em; }

@@ -51,6 +51,7 @@ export default class RafPlugin extends Plugin {
         { type: "dropdown", key: "look", displayName: t("Show"), default: "covers", options: { covers: t("Covers"), spines: t("Spines") } },
         { type: "slider", key: "size", displayName: t("Size"), default: 150, min: 90, max: 260, step: 10 },
         { type: "toggle", key: "captions", displayName: t("Titles under covers"), default: false },
+        { type: "toggle", key: "old", displayName: t("Show old stock"), default: false },
       ],
     });
     if (!bases) new Notice(t("Raf needs the Bases core plugin. Turn it on in Settings → Core plugins, then reload."));

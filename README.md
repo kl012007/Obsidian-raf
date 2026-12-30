@@ -140,6 +140,8 @@ Both are optional when you turn it on:
 
 **Stock.** Every scan of something counts one more. On an item's page you can change the stock, the sell price and, if you want to see your profit, the buy price.
 
+**Old stock.** When the last one of something is sold, or a shop's list says it isn't available any more, its note moves to the folder `Old stock` and to the view with that name. Nothing is deleted. It moves back when there is stock again, for example after a cancelled order. This also happens to everything that is sold out already when you update to Raf 3.0.
+
 **Orders.** Press **New order** on the shelf, then scan or search for what you sell. For each one you can change the quantity and the price it was sold for. Under **Paid with** are cash, card, bank transfer and other. To split a payment, type the first part, such as 200 in cash, and tap **Card** to put the rest there. If you type more cash than the total, Raf says how much to give back. An order can also stay unpaid, or partly paid, until later.
 
 Selling takes the items out of stock. Change or cancel an order with the pencil on it. Cancelling puts everything back in stock.
@@ -151,6 +153,7 @@ Selling takes the items out of stock. Change or cancel an order with the pencil 
 Good to know:
 
 - Each device needs Raf 2.0 or newer for orders. An older one doesn't get them.
+- Update Raf to 3.0 on every device before you import a shop's list. An older one doesn't know listings and doesn't sync them.
 - Buy prices and profit sync too, so everyone with the library can see them.
 - If two devices that aren't connected both add stock to the same item, only one of the two changes stays. Sales are always all counted.
 - This is a record for yourself. It isn't a cash register and doesn't make legal invoices.
@@ -172,10 +175,21 @@ Tap the button with two arrows on the shelf, or use the command **Import a list*
 - **Files:** Excel (`.xlsx`), CSV, SQLite, JSON, and zips with notes or covers. Everything that Raf exports can be imported again, except web pages and Markdown tables.
 - **Other apps:** the files that Goodreads, StoryGraph, Letterboxd (the whole zip), IMDb, Discogs and LibraryThing let you download work as they are, with your ratings, dates and reviews.
 - **Your own lists:** Raf recognises the names of columns in English and Turkish. You can change what each column becomes, or keep it as a property of its own.
+- **Lists of shops:** turn on **Special CSV** and type the code of a template, such as `nadir` for Nadir Kitap. With no code, the file is imported as usual. [How templates work, and how to make or import others](docs/import-templates/README.md).
 
-You see what is in the file before anything changes. Sources can add covers and missing details for everything with an ISBN or barcode. For what you have already, choose between filling in what's missing, letting the file win, leaving it alone, and counting another copy. What you wrote in a note always stays. **Undo** moves everything that was added to the trash.
+You see what is in the file before anything changes. Sources can add covers and missing details for everything with an ISBN or barcode. Turn on **Only use the file** to import without searching the web. For what you have already, choose between filling in what's missing, letting the file win, leaving it alone, and counting another copy. What you wrote in a note always stays. **Undo** moves everything that was added to the trash.
 
 Old Excel files (`.xls`) have to be saved as `.xlsx` or `.csv` first.
+
+### Nadir Kitap
+
+Import the list into a library with **Inventory** turned on, with TRY as its currency.
+
+- **Each listing is an item of its own.** Its number is kept as the property `listing`. Two listings of the same book stay apart, with their own price and stock, also when they have the same ISBN.
+- **Price and stock always follow the file.** Import a newer list to update them. What was sold in Raf on the day of the list or later stays sold, and Raf shows you those, so that you can take them off the site.
+- **What isn't available** goes to `Old stock`. Listings that aren't in the file at all are left alone.
+- **Missing details are looked up by name**, as the file has no ISBN. Raf only takes a book with the same title and author. An ISBN and the number of pages are only used if the publisher and year are the same too. Turn on **Only use the file** to skip this and add just what the list says, which is also much faster.
+- **Pictures are links** to the site. Turn on **Download the pictures** to save them in the vault. You can also do that later, by importing the same list again.
 
 ## Export
 
@@ -234,6 +248,7 @@ Turn it on under Settings → Raf → Experimental. Tapping something on the she
 - Tested with up to three desktop Obsidian instances, some in mobile mode, on a simulated network. **Not yet tested on physical phones.**
 - The sync of 2.1, which is part of LAN Link now, was tested between two Obsidian instances on one computer, with a LAN Link changed to accept that computer's address: a new book, changes to the same book on both, a deletion, turning the plugins off and on, and updating both from Raf 2.0. Lending, series and three devices were only tested automatically with it.
 - Tested against the real services: D&R, Open Library, Inventaire, Apple, Deezer, MusicBrainz, AniList, Kitsu, TVmaze and Grand Comics Database.
+- The import for Nadir Kitap was tested in Obsidian with a real list of 24 books, then with a changed one: new prices and stock, a book that was gone, a second listing of the same book, a sale, and a template from a file. Open Library was the only source that could name any of them there. **The site's pictures couldn't be reached from the test computer**, so links and downloads were only tested automatically. Syncing listings was too.
 - Lending was only tested automatically, not in Obsidian itself.
 - **Not tested against the real services yet:** Kitapyurdu, Google Books without a key, Wikidata and UPCitemdb refused the test server, and Hardcover, TMDB and Comic Vine need a key.
 

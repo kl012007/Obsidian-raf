@@ -235,3 +235,46 @@ export async function byUrl(url: unknown, kind: Kind, opts: LookupOptions): Prom
   }
   return null;
 }
+
+const wordsOf = (s: string | undefined): string[] => fold(s ?? "").split(" ").filter(Boolean);
+
+/** Finds a book that a shop only gives the name of. Rather nothing than another book. */
+export async function lookupName(own: BookData, opts: LookupOptions): Promise<{ book: BookData | null; failed: boolean }> {
+  const core = (own.title ?? "").replace(/\([^()]*\)/g, " ").replace(/\s*[/|,-]?\s*\d+\.?\s*(bask[ıi]|bas[ıi]m)\b.*$/i, "").replace(/\s[-–]\s*\d+\s*kitap\s*$/i, "").replace(/\s+/g, " ").trim() || (own.title ?? "");
+  const whole = fold(core);
+  // What stands before a subtitle. Volumes only differ after it.
+  const main = /\b(cilt|vol|volume|sayi|kitap)\b/.test(whole) ? whole : fold(core.split(/\s[-–/]\s|\s*:\s+/)[0]);
+  const titled = (b: BookData) => {
+    const [title, all] = [fold(b.title ?? ""), fold(`${b.title ?? ""} ${b.subtitle ?? ""}`)];
+    return !!title && (all === whole || title === whole || (title === main && !b.subtitle));
+  };
+  const makers = (b: BookData) => {
+    const [a, c] = [wordsOf(own.publisher), wordsOf(b.publisher)].map((w) => w.filter((x) => !/^(yayin\w*|yay|kitabevi|kitap\w*|basim\w*|a|s|as|ltd|books|press|publishing)$/.test(x)));
+    return a.length > 0 && c.length > 0 && (a.every((w) => c.includes(w)) || c.every((w) => a.includes(w)));
+  };
+  const written = (b: BookData) => {
+    if (!own.authors?.length) return makers(b);
+    return own.authors.some((x) => b.authors?.some((y) => {
+      const [p, q] = [wordsOf(x), wordsOf(y)];
+      return p.length > 0 && q.length > 0 && (q.includes(p[p.length - 1]) || p.includes(q[q.length - 1]));
+    }));
+  };
+  // The same printing, so that its ISBN and pages are true for this one as well.
+  const printed = (b: BookData) => makers(b) && !!b.year && b.year === own.year;
+
+  const { hits, report } = await searchText([core, own.authors?.[0]].filter(Boolean).join(" "), opts, own.kind);
+  const failed = !hits.length && report.some((r) => r.state === "failed");
+  // Shops often add to a title or shorten it. That is fine if everything else is the same.
+  const longer = (b: BookData) => {
+    const title = fold(b.title ?? "");
+    return title.includes(" ") && main !== whole.split(" ")[0] && !/\b(cilt|vol|volume|sayi|kitap)\b/.test(`${whole} ${title}`) && (whole.startsWith(`${title} `) || title.startsWith(`${whole} `)) && printed(b);
+  };
+  const good = hits.filter((h) => written(h.merged) && (titled(h.merged) || longer(h.merged)));
+  // Some sources only give the year on the book's own page.
+  const hit = good.find((h) => printed(h.merged)) ?? good.find((h) => makers(h.merged) && !h.merged.year) ?? good[0];
+  if (!hit) return { book: null, failed };
+  const book = await completeHit(hit, opts);
+  if (printed(book)) return { book, failed: false };
+  const { source, kind, originalTitle, genres, description } = book;
+  return { book: { source, kind, originalTitle, genres, description }, failed: false };
+}

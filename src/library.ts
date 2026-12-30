@@ -2,14 +2,15 @@ import { App, getFrontMatterInfo, normalizePath, TAbstractFile, TFile, TFolder }
 import { BookData, codeOf, compact, fold, toEan13, toIsbn13 } from "./book";
 import { columnLabel, type Entry } from "./export";
 import { request } from "./http";
-import { bodyFor, changesFor, Clash, Incoming, putUnder, roleOf, statusFor, toBook } from "./import";
+import { bodyFor, changesFor, Clash, Incoming, listingOf, type Offer, putUnder, roleOf, statusFor, TARGETS, toBook } from "./import";
 import { copiesOf, isPrint, Kind, KIND, KINDS, toKind } from "./kinds";
 import { ITEM, LibraryConfig, MAIN, readUse, TEMPLATES, Use } from "./libraries";
 import { Label, labelProps } from "./labels";
 import { type Loan, withLoans, writeLoan } from "./lending";
-import { byUrl, completeHit, lookupCode, LookupOptions, SearchHit, SourceReport } from "./lookup";
+import { byUrl, completeHit, lookupCode, lookupName, LookupOptions, SearchHit, SourceReport } from "./lookup";
 import { Order, ORDER, orderProps, readOrder, soldIn, untracked } from "./order";
 import { keyFor, parseKey, Purchase, readPurchase, removeCopy, slotsOf, writePurchases } from "./purchase";
+import { BUILT_IN, type ImportTemplate, readTemplate as parseTemplate } from "./import-template";
 import type { RafSettings } from "./settings-data";
 import { BookRecord, Props, safeName } from "./sync-core";
 import { applyTemplate, itemProps, joinNote, render, splitNote, starter, STARTER_TEMPLATES, today } from "./template";
@@ -22,6 +23,12 @@ export interface BringResult {
   state: "added" | "changed" | "same" | "missing" | "failed";
   file?: TFile;
   title: string;
+  /** Sold here since the list was made, so its stock wasn't put back. */
+  sold?: boolean;
+  /** A source knew more about it than the file. */
+  found?: boolean;
+  /** None left, so it is with the old stock. */
+  old?: boolean;
 }
 export interface AddResult {
   state: AddState;
@@ -35,7 +42,10 @@ export interface AddResult {
 interface Facts {
   id: string | null;
   title: string;
-  barcode: string | null;
+  /** Besides its id. */
+  codes: string[];
+  /** Where a shop has it, if it doesn't say which listing it is. */
+  url: string | null;
 }
 
 /** Travels in place of a cover's path, because the other device may use another folder. */
@@ -61,6 +71,9 @@ export function bookId(props: Props | undefined | null): string | null {
   if (props?.type === ORDER) return typeof props.bookId === "string" && props.bookId ? props.bookId : null;
   const kind = toKind(props?.type);
   if (!props || !kind) return null;
+  // Two listings of one book are two things to sell, also with the same ISBN.
+  const listing = listingOf(props);
+  if (listing) return `l:${listing}`;
   const code = codeIn(props, kind);
   if (code) return code;
   if (typeof props.bookId === "string" && props.bookId) return props.bookId;
@@ -77,7 +90,8 @@ export class Library {
   private index: Map<string, TFile> | null = null;
   /** The same notes by type and title, and by barcode. */
   private titles = new Map<string, TFile[]>();
-  private barcodes = new Map<string, TFile>();
+  private barcodes = new Map<string, TFile[]>();
+  private urls = new Map<string, TFile>();
   /** Obsidian makes new properties when a note changes, so what was worked out from them stays true. */
   private known = new WeakMap<Props, Facts>();
   /** Notes are made one at a time: two devices or scanners can bring the same one at once. */
@@ -158,10 +172,12 @@ export class Library {
     const index = new Map<string, TFile>();
     this.titles.clear();
     this.barcodes.clear();
+    this.urls.clear();
     const put = (id: string, file: TFile, facts: Facts) => {
       index.set(id, file);
       this.titles.set(facts.title, [...(this.titles.get(facts.title) ?? []), file]);
-      if (facts.barcode && !this.barcodes.has(facts.barcode)) this.barcodes.set(facts.barcode, file);
+      for (const c of facts.codes) this.barcodes.set(c, [...(this.barcodes.get(c) ?? []), file]);
+      if (facts.url && !this.urls.has(facts.url)) this.urls.set(facts.url, file);
     };
     for (const file of this.app.vault.getMarkdownFiles()) {
       if (!this.owns(file)) continue;
@@ -184,7 +200,7 @@ export class Library {
   private factsOf(props: Props): Facts {
     let facts = this.known.get(props);
     if (!facts) {
-      facts = { id: bookId(props), title: `${String(props.type)}|${fold(String(props.title ?? ""))}`, barcode: toEan13(props.barcode) };
+      facts = { id: bookId(props), title: `${String(props.type)}|${fold(String(props.title ?? ""))}`, codes: [toEan13(props.barcode), listingOf(props) ? toIsbn13(props.isbn) : null].filter((c) => c !== null), url: !listingOf(props) && typeof props.url === "string" ? props.url : null };
       this.known.set(props, facts);
     }
     return facts;
@@ -206,7 +222,7 @@ export class Library {
   /** How many of it were sold, also under a code that it had before. */
   soldOf(props: Props): number {
     this.sold ??= soldIn(this.orders().map((o) => o.order));
-    const ids = new Set([bookId(props), props.bookId, toIsbn13(props.isbn), toEan13(props.barcode), ...[props.soldAs].flat()]);
+    const ids = new Set(listingOf(props) ? [bookId(props), ...[props.soldAs].flat()] : [bookId(props), props.bookId, toIsbn13(props.isbn), toEan13(props.barcode), ...[props.soldAs].flat()]);
     let n = 0;
     for (const id of ids) if (typeof id === "string") n += this.sold.get(id) ?? 0;
     return n;
@@ -262,6 +278,52 @@ export class Library {
       // Nobody changed this note, so it must not seem newer than on another device.
       if (file) await this.rewrite(file, (p) => ({ ...p, stock: this.goodsOf(p).stock }));
     }
+    await this.sortOut();
+  }
+
+  /** Where things go once none is left, so that nothing sold has to be deleted. */
+  get oldStock(): string {
+    return `${this.folder}/${OLD}`;
+  }
+  isOld(file: TAbstractFile): boolean {
+    return file.path.startsWith(`${this.oldStock}/`);
+  }
+  /** Moves what was sold out to the old stock, and what is there again back to its shelf. */
+  private async sortOut(): Promise<void> {
+    const moved = new Map<string, string>();
+    for (const { path, kind, props } of this.entries()) {
+      const file = this.app.vault.getFileByPath(path);
+      const gone = this.inventory && this.goodsOf(props).stock <= 0;
+      if (!file || gone === this.isOld(file)) continue;
+      const folder = gone ? await this.openOld() : this.folderOf(kind);
+      await this.ensureFolder(folder);
+      const to = this.freeIn(folder, file.basename);
+      try {
+        await this.app.vault.rename(file, to);
+        moved.set(path, to);
+      } catch (e) {
+        console.error("Raf: could not move", path, e);
+      }
+    }
+    if (moved.size) await this.relink(moved);
+  }
+  /** The first time, the shelf also gets a view for it. */
+  private async openOld(): Promise<string> {
+    const { vault } = this.app;
+    if (!(await vault.adapter.exists(this.oldStock))) {
+      const base = vault.getFileByPath(this.basePath);
+      if (base) await vault.process(base, withOld);
+      await this.ensureFolder(this.oldStock);
+    }
+    return this.oldStock;
+  }
+  /** Links with a whole path in them. Others find a note wherever it is. */
+  private async relink(moved: Map<string, string>): Promise<void> {
+    const { vault, metadataCache } = this.app;
+    const to = (link: string) => moved.get(link) ?? moved.get(`${link}.md`)?.slice(0, -3);
+    for (const f of vault.getMarkdownFiles()) {
+      if (Object.keys(metadataCache.resolvedLinks[f.path] ?? {}).some((path) => moved.has(path))) await vault.process(f, (s) => replaceLinks(s, to));
+    }
   }
   private async rewrite(file: TFile, change: (props: Props) => Props): Promise<void> {
     await this.app.vault.process(file, (note) => {
@@ -286,6 +348,7 @@ export class Library {
         if (inventory && props.received === undefined && counted !== undefined) await this.rewrite(file, (p) => ({ ...p, received: counted + this.soldOf(p) }));
         else if (!inventory) await this.rewrite(file, ({ stock: _, ...p }) => p);
       }
+      if (!inventory) await this.sortOut();
     });
     this.fitting = work.catch(() => undefined);
     return work.finally(() => this.changed());
@@ -372,13 +435,7 @@ export class Library {
     };
     const linking = vault.getMarkdownFiles().filter((f) => this.contains(f) || Object.keys(metadataCache.resolvedLinks[f.path] ?? {}).some((path) => moved.has(path)));
     for (const f of linking) {
-      await vault.process(f, (s) =>
-        s.replace(/(\[\[)([^\]|#\n]+)/g, (all, open: string, link: string) => (target(link) ? open + (target(link) as string) : all))
-          .replace(/(\]\(<?)([^)>#\s]+)/g, (all, open: string, link: string) => {
-            const to = target(safeDecode(link));
-            return to ? open + encodeURI(to) : all;
-          })
-      );
+      await vault.process(f, (s) => replaceLinks(s, target));
     }
   }
 
@@ -410,7 +467,9 @@ export class Library {
   /** By ISBN or barcode. A book can have both. */
   byCode(code: string | undefined): TFile | undefined {
     if (!code) return undefined;
-    return this.books().get(code) ?? this.barcodes.get(code);
+    const all = [this.books().get(code) ?? [], this.barcodes.get(code) ?? []].flat();
+    // Of several listings, one that can still be sold.
+    return (all.length > 1 && this.inventory ? all.find((f) => this.goodsOf(this.props(f) ?? {}).stock > 0) : undefined) ?? all[0];
   }
 
   find(book: BookData): TFile | undefined {
@@ -640,7 +699,18 @@ export class Library {
     if (have) return this.complete(have, item, how);
     let book = own;
     let offline = false;
-    if (item.code && (lookUp || !own.title)) {
+    let found = false;
+    if (item.offer && !item.code && item.offer.lookUp && lookUp) {
+      const { book: known, failed } = await this.turn(() => lookupName(own, this.lookup())).catch((e) => {
+        console.error("Raf: could not look up", title, e);
+        return { book: null, failed: true };
+      });
+      offline = failed;
+      found = !!known;
+      if (known) book = { ...known, ...own, kind: item.kind };
+      if (known && own.cover) book.covers = [own.cover, ...(known.covers ?? [])];
+    }
+    if (item.code && lookUp) {
       const { book: known, report } = await this.turn(() => lookupCode(item.code as string, this.lookup()));
       offline = !known.title && report.some((r) => r.state === "failed");
       book = { ...known, ...own, kind: own.title || !known.kind ? item.kind : known.kind };
@@ -656,16 +726,20 @@ export class Library {
     const { state, file } = await this.add(book, undefined, item.picture?.slice().buffer as ArrayBuffer | undefined, item);
     // It came twice, or another device brought it in the meantime.
     if (state === "exists" && file) return this.complete(file, item, how);
-    return { state: "added", file, title: book.title };
+    return { state: "added", file, title: book.title, ...(found ? { found } : {}), ...(file && this.isOld(file) ? { old: true } : {}) };
   }
 
   findIncoming(item: Incoming): TFile | undefined {
+    const listing = listingOf(item.props);
+    // Never by its ISBN or title, as another listing can be the same book. One from an earlier version only has the link.
+    if (listing) return this.books().get(`l:${listing}`) ?? (typeof item.props.url === "string" ? this.urls.get(item.props.url) : undefined);
     const id = item.props.bookId;
     return (typeof id === "string" ? this.books().get(id) : undefined) ?? this.find(toBook(item));
   }
 
   private async complete(file: TFile, item: Incoming, how: Clash): Promise<BringResult> {
     const title = this.title(file);
+    if (item.offer) return this.follow(file, item, how, title);
     if (how === "skip") return { state: "same", file, title };
     if (how === "copy" && this.inventory) {
       await this.addCopy(file, receivedOf(item.props));
@@ -695,13 +769,55 @@ export class Library {
     return { state: (await this.app.vault.read(file)) === before ? "same" : "changed", file, title };
   }
 
+  /** For something in a shop's list: its price and stock become those of the list, whatever happens to the rest. */
+  private async follow(file: TFile, item: Incoming, how: Clash, title: string): Promise<BringResult> {
+    const { stock, asOf } = item.offer as Offer;
+    const before = await this.app.vault.read(file);
+    const raw = splitNote(before).props.cover;
+    const wanted = typeof item.props.title === "string" && item.download && item.cover && (!raw || /^https?:/.test(String(raw)));
+    const saved = wanted ? await this.saveCover(toBook(item), `l:${listingOf(item.props)}`, true) : undefined;
+    let sold = false;
+    await this.app.vault.process(file, (note) => {
+      const { props, body } = splitNote(note);
+      const id = bookId(props);
+      const { received, sellPrice, unavailable, ...rest } = item.props;
+      const next: Props = { ...props, ...(how === "skip" ? {} : untracked(changesFor(props, { ...item, props: rest }, how === "update" ? "update" : "fill"))), listing: item.props.listing };
+      if (sellPrice !== undefined) next.sellPrice = sellPrice;
+      if (unavailable !== undefined) next.unavailable = unavailable;
+      else if (stock) delete next.unavailable;
+      // Orders know it by the id it had.
+      const now = bookId(next);
+      if (id && id !== now) {
+        const ids = [id, props.bookId, toIsbn13(props.isbn), toEan13(props.barcode), ...[props.soldAs].flat()].filter((x) => typeof x === "string");
+        next.soldAs = [...new Set(ids)];
+      }
+      if (stock !== undefined) {
+        const gone = this.soldOf(next);
+        const mine = receivedOf(props) - gone;
+        // An order from the same day or later may not be in the list yet.
+        const last = this.orders().find(({ order }) => !order.cancelled && order.lines.some((l) => l.item === now || [next.soldAs].flat().includes(l.item)))?.order;
+        sold = !!asOf && !!last && last.date.slice(0, 10) >= asOf && mine < stock;
+        if (!sold && mine !== stock) next.received = stock + gone;
+        if (!sold && this.inventory) next.stock = stock;
+      }
+      if (saved) next.cover = saved;
+      else if (!props.cover && item.cover) next.cover = item.cover;
+      const text = how === "skip" ? body : putUnder(body, "Notes", item.notes);
+      return JSON.stringify(next) === JSON.stringify(props) && text === body ? note : joinNote(next, text);
+    });
+    const after = await this.app.vault.read(file);
+    return { state: after === before ? "same" : "changed", file, title, ...(sold ? { sold } : {}), ...(stock === 0 ? { old: true } : {}) };
+  }
+
   /** `image` is a cover the user chose, and `item` has what a file says about it besides. */
   async add(book: BookData, template?: string, image?: Picture, item?: Incoming): Promise<AddResult> {
-    const have = this.find(book);
+    const listing = listingOf(item?.props);
+    const there = () => (listing && item ? this.findIncoming(item) : this.find(book));
+    const have = there();
     if (have) return { state: "exists", file: have, title: this.title(have) };
     const kind = book.kind ?? "book";
-    const own = codeOf(book) ? undefined : typeof item?.props.bookId === "string" ? item.props.bookId : crypto.randomUUID();
-    const cover = image ? await this.saveImage(image, book.title ?? "") : await this.saveCover(book, own);
+    const own = codeOf(book) || listing ? undefined : typeof item?.props.bookId === "string" ? item.props.bookId : crypto.randomUUID();
+    const cover = image ? await this.saveImage(image, book.title ?? "") : await this.saveCover(book, listing ? `l:${listing}` : own, item?.download);
     let note = render(await this.readTemplate(template ?? this.templateFor(kind)), book, cover);
     if (own || item) {
       const { props, body } = splitNote(note);
@@ -712,18 +828,20 @@ export class Library {
       const goods = untracked(props);
       note = joinNote({ ...goods, received: receivedOf(goods) }, body);
     }
-    const file = await this.make(() => this.find(book), kind, book.title ?? "", book.authors?.[0], note);
+    const sold = this.inventory && this.goodsOf(splitNote(note).props).stock <= 0;
+    const file = await this.make(there, kind, book.title ?? "", book.authors?.[0], note, sold);
     if (file.old) return { state: "exists", file: file.old, title: this.title(file.old) };
     return { state: "added", file: file.made, title: book.title };
   }
 
-  private make(existing: () => TFile | undefined, kind: Kind | typeof ORDER, title: string, author: string | undefined, note: string): Promise<{ old?: TFile; made?: TFile }> {
+  private make(existing: () => TFile | undefined, kind: Kind | typeof ORDER, title: string, author: string | undefined, note: string, sold = false): Promise<{ old?: TFile; made?: TFile }> {
     const work = this.making.then(async () => {
       await this.setUp();
-      await this.ensureFolder(this.folderOf(kind));
+      const folder = sold ? await this.openOld() : this.folderOf(kind);
+      await this.ensureFolder(folder);
       const old = existing();
       if (old) return { old };
-      const made = await this.app.vault.create(this.freePath(kind, title, author), note);
+      const made = await this.app.vault.create(this.freeIn(folder, title, author), note);
       this.remember(splitNote(note).props, made);
       return { made };
     });
@@ -847,6 +965,38 @@ export class Library {
     return file ? this.app.vault.read(file) : starter(name);
   }
 
+  // Templates for importing
+
+  private get importTemplates(): string {
+    return `${this.templates}/Import`;
+  }
+  /** Those in the folder first, as they may be a changed one that comes with Raf. Broken ones are left out, with what is wrong. */
+  async readImportTemplates(): Promise<{ all: ImportTemplate[]; broken: { name: string; why: string }[] }> {
+    const all: ImportTemplate[] = [];
+    const broken: { name: string; why: string }[] = [];
+    for (const f of this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${this.importTemplates}/`))) {
+      try {
+        all.push(parseTemplate(await this.app.vault.read(f), Object.keys(TARGETS)));
+      } catch (e) {
+        broken.push({ name: f.basename, why: (e as Error).message });
+      }
+    }
+    for (const x of BUILT_IN) if (!all.some((y) => y.code === x.code)) all.push(parseTemplate(JSON.stringify(x), Object.keys(TARGETS)));
+    return { all, broken };
+  }
+  /** Keeps a template from a file as a note, where it can be changed and shared. Replaces one with the same code. */
+  async saveImportTemplate(text: string): Promise<ImportTemplate> {
+    const template = parseTemplate(text, Object.keys(TARGETS));
+    const { vault } = this.app;
+    const note = /^```/m.test(text) ? text : `\`\`\`json\n${text.replace(/^\ufeff/, "").trim()}\n\`\`\`\n`;
+    await this.ensureFolder(this.importTemplates);
+    const path = `${this.importTemplates}/${safeName(template.code)}.md`;
+    const old = vault.getFileByPath(path);
+    if (old) await vault.process(old, () => note);
+    else await vault.create(path, note);
+    return template;
+  }
+
   async useTemplate(file: TFile, name: string): Promise<void> {
     const cover = this.props(file)?.cover;
     const rendered = render(await this.readTemplate(name), this.read(file), typeof cover === "string" ? cover : undefined);
@@ -891,13 +1041,13 @@ export class Library {
     });
   }
 
-  private freePath(kind: Kind | typeof ORDER, title: string, author?: string): string {
+  private freeIn(folder: string, title: string, author?: string): string {
     const taken = new Set(this.app.vault.getAllLoadedFiles().map((f) => f.path.toLowerCase()));
     const name = safeName(title);
     const options = [name, ...(author ? [safeName(`${name} (${author})`)] : [])];
     for (let n = 2; ; n++) {
       for (const o of options.splice(0)) {
-        const path = `${this.folderOf(kind)}/${o}.md`;
+        const path = `${folder}/${o}.md`;
         if (!taken.has(path.toLowerCase())) return path;
       }
       options.push(`${name} ${n}`);
@@ -905,22 +1055,22 @@ export class Library {
   }
 
   /** `own` tells apart two things with the same name and no code. */
-  private async saveCover(book: BookData, own = ""): Promise<string | undefined> {
+  private async saveCover(book: BookData, own = "", download = this.settings().downloadCovers): Promise<string | undefined> {
     const urls = book.covers ?? (book.cover ? [book.cover] : []);
-    if (!this.settings().downloadCovers) return urls[0];
+    if (!download) return urls[0];
     let unreachable: string | undefined;
     for (const url of urls.slice(0, 5)) {
       try {
         const res = await request({ url }, 15_000);
         const ext = res.status < 400 ? imageType(res.arrayBuffer) : null;
         if (!ext) continue;
-        return link(await this.writeCover(`${codeOf(book) ?? `${shortName(book.title ?? "")} ${own.slice(0, 8)}`}.${ext}`, res.arrayBuffer));
+        return link(await this.writeCover(`${own.includes(":") ? `${shortName(book.title ?? "")} ${safeName(own.slice(2))}` : (codeOf(book) ?? `${shortName(book.title ?? "")} ${own.slice(0, 8)}`)}.${ext}`, res.arrayBuffer));
       } catch {
         unreachable ??= url; // Try the next source's cover.
       }
     }
     // Shown from the web instead, once there is a connection.
-    return unreachable;
+    return unreachable ?? (own.includes(":") ? urls[0] : undefined);
   }
 
   /** Saves a cover the user chose, always as a new file, so the other device can tell it from the old one. */
@@ -1124,6 +1274,14 @@ const shelf = (kind: Kind) => `  - type: raf-shelf
         direction: DESC
 `;
 
+/** Points links in a text somewhere else. `target` returns nothing for those that stay. */
+const replaceLinks = (text: string, target: (link: string) => string | undefined): string =>
+  text.replace(/(\[\[)([^\]|#\n]+)/g, (all, open: string, link: string) => (target(link) ? open + (target(link) as string) : all))
+    .replace(/(\]\(<?)([^)>#\s]+)/g, (all, open: string, link: string) => {
+      const to = target(safeDecode(link));
+      return to ? open + encodeURI(to) : all;
+    });
+
 const safeDecode = (s: string): string => {
   try {
     return decodeURI(s);
@@ -1207,19 +1365,32 @@ ${filter}    order:
       - property: note.stock
         direction: ASC
 `;
+/** The folder for what was sold out. */
+const OLD = "Old stock";
+const OLD_VIEW = `  - type: raf-shelf
+    name: ${OLD}
+    old: true
+    filters:
+      and:
+        - file.folder.endsWith("/${OLD}")
+    sort:
+      - property: note.title
+        direction: ASC
+`;
+const withOld = (text: string): string => (text.includes(`endsWith("/${OLD}")`) || !/^views:/m.test(text) ? text : `${text.trimEnd()}\n${said(OLD_VIEW)}`);
 const STOCK = stockTable("Stock") + stockTable("Out of stock", "    filters:\n      and:\n        - note.stock <= 0\n");
 
 /** The same shelf without anything about reading, and with tables for the stock. */
 export const stockBase = (folder: string): string =>
-  said(top(folder, "", GOODS) + KINDS.map((k) => shelf(k).replace(/ {4}groupBy:\n.*\n.*\n/, "")).join("") + STOCK);
+  said(top(folder, "", GOODS) + KINDS.map((k) => shelf(k).replace(/ {4}groupBy:\n.*\n.*\n/, "")).join("") + STOCK + OLD_VIEW);
 
 /** After a library got another use. What the user changed in it stays. */
 export function fitBase(text: string, folder: string, inventory: boolean): string {
   const now = inventory ? stockBase(folder) : baseFile(folder);
   const tables = inEach(() => said(STOCK));
   if (inEach(() => (inventory ? baseFile(folder) : stockBase(folder))).some((made) => made.trim() === text.trim())) return now;
-  if (!inventory) return tables.reduce((all, stock) => all.replace(stock, ""), text);
-  return text === now || tables.some((stock) => text.includes(stock.split("\n")[1])) || !/^views:/m.test(text) ? text : `${text.trimEnd()}\n${said(STOCK)}`;
+  if (!inventory) return [...tables, ...inEach(() => said(OLD_VIEW))].reduce((all, view) => all.replace(view, ""), text);
+  return text === now || tables.some((stock) => text.includes(stock.split("\n")[1])) || !/^views:/m.test(text) ? text : withOld(`${text.trimEnd()}\n${said(STOCK)}`);
 }
 
 export const ordersBase = (folder: string): string => said(`filters:

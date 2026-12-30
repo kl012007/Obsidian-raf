@@ -1,0 +1,30 @@
+{
+  "code": "nadir",
+  "name": "Nadir Kitap",
+  "currency": "TRY",
+  "people": " - ",
+  "columns": {
+    "id": "listing",
+    "type": "type",
+    "title": "title",
+    "author": "creator",
+    "publisher": "maker",
+    "year": "year",
+    "condition": "keep:condition",
+    "note": "notes",
+    "price_tl": "sellPrice",
+    "other_prices": "keep:other prices",
+    "stock": "stock",
+    "shipping": "keep:shipping",
+    "available": "available",
+    "unavailable_since": "unavailable",
+    "first_seen": "added",
+    "last_seen": "asOf",
+    "url": "url",
+    "image": "cover"
+  },
+  "types": {
+    "kitap": { "kind": "book" },
+    "dergi": { "kind": "book", "format": "Magazine", "lookUp": false }
+  }
+}

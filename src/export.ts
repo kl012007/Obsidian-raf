@@ -175,7 +175,7 @@ export function columnsOf(entries: Entry[]): string[] {
 /** Without a choice, everything except the text of the notes and what only Raf needs. */
 export const usualColumns = (all: string[]): string[] => all.filter((c) => ![TEXT, NOTE, "big", "bookId", "received", "soldAs"].includes(c));
 
-const LABELS: Record<string, string> = { series: "Series||of books", volume: "Volume||number", buyPrice: "Buy price||column", type: "Type||column", [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", difference: "Tags of copy 1", episodesPerSeason: "Episodes per season", progressIn: "Progress in", stock: "In stock", received: "Ever received", vat: "VAT", soldAs: "Sold as" };
+const LABELS: Record<string, string> = { series: "Series||of books", volume: "Volume||number", buyPrice: "Buy price||column", type: "Type||column", [NOTE]: "Note", [TEXT]: "Text", isbn: "ISBN", url: "Link", cast: "Cast", bookId: "Raf ID", big: "Bigger case", bought: "Date bought", difference: "Tags of copy 1", episodesPerSeason: "Episodes per season", progressIn: "Progress in", stock: "In stock", received: "Ever received", vat: "VAT", soldAs: "Sold as", unavailable: "Unavailable since" };
 export function columnLabel(id: string): string {
   if (LABELS[id]) return t(LABELS[id]);
   const [, name, copy = ""] = id.match(/^(.*?)( \d+)?$/) ?? ["", id];

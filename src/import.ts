@@ -9,6 +9,7 @@ import { isPrint, KIND, Kind, packaging, toKind } from "./kinds";
 import { parseRate } from "./order";
 import { codeOfCurrency, parseMoney } from "./purchase";
 import { canLabel } from "./labels";
+import type { ImportTemplate } from "./import-template";
 import type { Props } from "./sync-core";
 import { splitNote } from "./template";
 import { inEnglish, inLanguage, t } from "./words";
@@ -27,6 +28,20 @@ export interface Incoming {
   /** An address, or the name of a picture that came with the file. */
   cover?: string;
   picture?: Uint8Array;
+  /** From a shop's own list, whose prices and stock always count. */
+  offer?: Offer;
+  /** Whether to save the cover in the vault. Otherwise the settings decide. */
+  download?: boolean;
+}
+
+/** What a shop's list says about something it sells. */
+export interface Offer {
+  /** How many there are now. */
+  stock?: number;
+  /** The day that the list is from. */
+  asOf?: string;
+  /** Whether sources can know it. */
+  lookUp: boolean;
 }
 
 export interface Opened {
@@ -45,6 +60,7 @@ export interface ImportSheet extends Sheet {
   status?: "done" | "todo";
   /** What each column becomes: a field, "keep:" and the name of a property, or nothing. */
   fields: string[];
+  template?: ImportTemplate;
 }
 
 export const TARGETS: Record<string, string> = {
@@ -122,12 +138,23 @@ const NOISE = /^(average rating|book id|id|release id|work id|const|num votes|im
 
 // Opening a file
 
+/** The property that tells two listings of one book apart: the code of the template, and the shop's own number. */
+export const listingOf = (props: Props | undefined | null): string | undefined => (typeof props?.listing === "string" && props.listing.trim() ? props.listing.trim() : undefined);
+
 const isRowOfNames = (line: string[]): boolean => !line.some((c) => toCode(c)) && line.some((c) => NAMES[fold(c)]);
 
 /** `library` are the names of properties that notes here have already. */
-export function openFile(name: string, data: Uint8Array, library: string[] = []): Opened {
+export function openFile(name: string, data: Uint8Array, library: string[] = [], template?: ImportTemplate): Opened {
   const pictures = new Map<string, Uint8Array>();
-  const sheets = read(name, data, pictures, 0).filter((s) => s.rows.length);
+  const sheets = read(name, data, pictures, 0, template).filter((s) => s.rows.length);
+  if (template) {
+    const fitting = sheets.map((s): ImportSheet => ({ ...s, template, fields: s.columns.map((c) => template.columns[fold(c)] ?? ""), on: true, kind: "book" })).filter((s) => s.fields.some((f) => f === "title" || f === "code"));
+    const wants = Object.values(template.columns).filter((f) => f === "listing" || f === "stock" || f === "sellPrice");
+    // Without its numbers or prices, everything would come in wrong rather than not at all.
+    const ready = fitting.filter((s) => wants.every((f) => s.fields.includes(f)));
+    if (!ready.length) throw new Error(t`This file doesn't fit the template “${template.name}”. Its columns have other names.`);
+    return { from: template.name, sheets: ready, pictures };
+  }
   let from: string | null = null;
   const ready = sheets.map((s): ImportSheet => {
     const heads = s.columns.map((c) => fold(c));
@@ -145,7 +172,7 @@ export function openFile(name: string, data: Uint8Array, library: string[] = [])
   return { from, sheets: ready, pictures };
 }
 
-function read(path: string, data: Uint8Array, pictures: Map<string, Uint8Array>, depth: number): Sheet[] {
+function read(path: string, data: Uint8Array, pictures: Map<string, Uint8Array>, depth: number, template?: ImportTemplate): Sheet[] {
   const name = path.split("/").pop()?.replace(/\.[^.]*$/, "") ?? path;
   const start = String.fromCharCode(...data.subarray(0, 16));
   if (start.startsWith("SQLite format 3")) return readSqlite(data);
@@ -168,7 +195,7 @@ function read(path: string, data: Uint8Array, pictures: Map<string, Uint8Array>,
     const notes = paths.filter((p) => /\.md$/i.test(p)).map((p) => ({ path: p, text: readText(files[p]) }));
     // Letterboxd also packs what was deleted, and lists that repeat the rest.
     const tables = paths.filter((p) => /\.(csv|tsv|txt|json|xlsx|sqlite3?|db)$/i.test(p) && !/(^|\/)(deleted|orphaned|likes|lists)\/|(^|\/)(profile|comments)\.csv$/i.test(p));
-    return [...notesToSheet(notes), ...tables.flatMap((p) => read(p, files[p], pictures, depth + 1))];
+    return [...notesToSheet(notes), ...tables.flatMap((p) => read(p, files[p], pictures, depth + 1, template))];
   }
   const text = readText(data);
   if (/^\s*[[{]/.test(text.replace(/^\ufeff/, "")) && !/\.(csv|tsv|txt)$/i.test(path)) return readJson(text, name);
@@ -178,7 +205,7 @@ function read(path: string, data: Uint8Array, pictures: Map<string, Uint8Array>,
     throw new Error(t("This note isn't about a book, movie or album."));
   }
   if (/^\s*</.test(text) || text.includes("\0")) throw new Error(t("Raf can't read this kind of file. Try Excel (.xlsx), CSV, JSON, SQLite or a zip of notes."));
-  return [readCsv(text, name, isRowOfNames)];
+  return [readCsv(text, name, (line) => isRowOfNames(line) || (!!template && line.some((c) => fold(c) in template.columns)))];
 }
 
 const imageLike = (start: string): boolean => /^(\x89PNG|\xff\xd8|GIF8|RIFF)/.test(start);
@@ -329,11 +356,11 @@ const LONG = /^\d[.,]\d+e\+?1[0-3]$/i;
 
 /** Turns the rows of a table into things. `bad` counts codes that a spreadsheet has shortened beyond repair. */
 export function toItems(sheet: ImportSheet, from: string | null, pictures: Opened["pictures"] = new Map()): { items: Incoming[]; bad: number } {
-  const { fields, rows } = sheet;
+  const { fields, rows, template } = sheet;
   let bad = 0;
   const columnsFor = (field: string) => fields.flatMap((f, i) => (f === field ? [i] : []));
   const values = (field: string) => columnsFor(field).flatMap((i) => rows.map((r) => r[i]));
-  const day = Object.fromEntries(["started", "finished", "lentOn", "dueBack", "added", "bought"].map((f) => [f, dayReader(values(f))]));
+  const day = Object.fromEntries(["started", "finished", "lentOn", "dueBack", "added", "bought", "unavailable", "asOf"].map((f) => [f, dayReader(values(f))]));
   const rating = ratingReader(values("rating"), from);
   const lastFirst = isLastFirst(values("creator"), from);
 
@@ -345,7 +372,8 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
       const n = Number.parseInt(asText(get(field)).replace(/(\d)[.,](\d{3})\b/g, "$1$2"), 10);
       return n > 0 ? n : undefined;
     };
-    let kind = kindOf(get("type")) ?? sheet.kind;
+    const type = template?.types[fold(asText(get("type")))];
+    let kind = type?.kind ?? kindOf(get("type")) ?? sheet.kind;
     const codes = columnsFor("code").map((i) => row[i]).filter((v) => !isEmpty(v));
     const read = codes.map(codeFrom);
     if (!read.some(Boolean) && codes.some((v) => LONG.test(asText(v)))) bad++;
@@ -373,17 +401,23 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     }
     put("title", title);
     for (const f of ["subtitle", "originalTitle", "edition", "language"]) put(f, text(f));
-    const makers = people(get("creator"), lastFirst);
+    const between = template?.people;
+    const makers = people(between ? asText(get("creator")).split(between).join(";") : get("creator"), lastFirst);
     put(creator, names([...makers, ...people(get("moreCreators"), lastFirst)]));
     put("translators", people(get("translators"), lastFirst));
     if (KIND[kind].like === "movie") put("cast", people(get("cast"), false));
-    put(maker, text("maker"));
-    put("year", columnsFor("year").map((i) => yearOf(row[i])).find(Boolean));
+    const house = template ? text("maker")?.replace(/^['\s-]+/, "") : text("maker");
+    // Some lists have the year there if they know no publisher.
+    const slipped = template && !text("year") && /^(1[4-9]|20)\d\d$/.test(house ?? "");
+    if (slipped) put("year", Number(house));
+    else put(maker, house);
+    if (!slipped) put("year", columnsFor("year").map((i) => yearOf(row[i])).find(Boolean));
     if (isPrint(kind)) put("pages", number("pages"));
     else put("minutes", minutes(text("minutes")));
     const pack = text("format");
     const known = pack && !isPrint(kind) ? packaging(`_ (${pack.replace(/[()[\]]/g, " ")})`) : {};
     put("format", isPrint(kind) ? pack && (/paper|mass|karton|ciltsiz/i.test(pack) ? "Paperback" : /hard|sert|ciltli/i.test(pack) ? "Hardcover" : /e-?book|kindle|digital|e-?kitap/i.test(pack) ? "E-book" : pack) : (known.format ?? formats.find((f) => fold(f) === fold(pack ?? "")) ?? (from === "Discogs" ? undefined : pack)));
+    if (type?.format) props.format = type.format;
     put("discs", isPrint(kind) ? undefined : (number("discs") ?? known.discs));
     if (!props.edition) put("edition", known.edition);
     if (isbn) put("isbn", isbn);
@@ -406,6 +440,17 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     // Only an inventory counts it.
     if (!isEmpty(get("stock")) && Number.isFinite(Number(asText(get("stock"))))) put("received", Math.floor(Number(asText(get("stock")))));
     put("difference", list("difference"));
+    let offer: Offer | undefined;
+    const listed = text("listing");
+    if (template && listed) {
+      props.listing = `${template.code}-${listed}`;
+      const gone = /^(no|false|0|hayir|yok|n|h)$/.test(fold(text("available") ?? ""));
+      const counted = isEmpty(get("stock")) ? undefined : Number(asText(get("stock")));
+      const stock = gone ? 0 : counted !== undefined && Number.isFinite(counted) ? Math.max(0, Math.floor(counted)) : undefined;
+      if (stock !== undefined) props.received = stock;
+      if (gone) put("unavailable", day.unavailable(get("unavailable")));
+      offer = { stock, asOf: day.asOf(get("asOf")) ?? undefined, lookUp: type?.lookUp !== false };
+    }
     put("rating", rating(get("rating")));
     put("progress", number("progress"));
     put("lentTo", text("lentTo"));
@@ -424,7 +469,7 @@ export function toItems(sheet: ImportSheet, from: string | null, pictures: Opene
     const cover = text("cover")?.replace(/^!?\[\[|\]\]$/g, "").split("|")[0];
     const picture = columnsFor("cover").map((i) => row[i]).find((v): v is Uint8Array => v instanceof Uint8Array && v.length > 0) ?? (cover ? pictureFor(cover, pictures) : undefined);
     const prose = (field: string) => plainText(text(field));
-    return [{ kind, props, code, body: text("body"), review: prose("review"), notes: prose("notes"), description: prose("description"), cover: cover && /^https?:\/\//.test(cover) ? cover : undefined, picture }];
+    return [{ kind, props, code, body: text("body"), review: prose("review"), notes: prose("notes"), description: prose("description"), cover: cover && /^https?:\/\//.test(cover) ? (template ? cover.replace(/^http:/, "https:") : cover) : undefined, picture, ...(offer ? { offer } : {}) }];
   });
   return { items, bad };
 }

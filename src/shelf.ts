@@ -61,9 +61,11 @@ export class ShelfView extends BasesView {
     const spines = this.config.get("look") === "spines";
     const size = Number(this.config.get("size")) || 150;
     const captions = this.config.get("captions") === true;
+    // What was sold out has a view of its own.
+    const old = this.config.get("old") === true;
     let groups = this.data.groupedData.map((g) => ({
       name: g.hasKey() ? String(g.key) : "",
-      items: g.entries.map((e) => itemOf(this.plugin.libraryOf(e.file), e.file)),
+      items: g.entries.filter((e) => old || !this.library.inventory || !this.library.isOld(e.file)).map((e) => itemOf(this.plugin.libraryOf(e.file), e.file)),
     }));
     // Status groups follow the life of a book instead of the alphabet.
     if (groups.some((g) => KINDS.some((k) => KIND[k].statuses.includes(g.name)))) groups.sort((a, b) => byLife(a.name, b.name));
