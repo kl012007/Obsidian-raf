@@ -212,8 +212,9 @@ Covers that are only a link to the web are not in the file, so keep **Save cover
 
 ## Other devices
 
-Install [LAN Link](https://github.com/kl012007/obsidian-lan-link) 1.0.0 or newer on each device too and connect them. Raf then keeps the libraries the same. Every device needs Raf 2.1 or newer for this.
+Install [LAN Link](https://github.com/kl012007/obsidian-lan-link) 1.0.0 or newer on each device too. Then tap **Connect** under **Other devices** in the settings of Raf, show the code on one device and scan it on the other. Raf then keeps the libraries the same. Every device needs Raf 2.1 or newer for this.
 
+- With LAN Link 1.1.0 or newer, a device that you connect from Raf is only for Raf, and other plugins can't use it. If you connect in LAN Link instead, turn on Raf there, on both devices.
 - If both devices changed a note, the text of both is kept.
 - Deletions are only followed if you turn that on. They go to the trash.
 - Notes you move out of the library folder stay on the other device.
@@ -225,7 +226,7 @@ Install [LAN Link](https://github.com/kl012007/obsidian-lan-link) 1.0.0 or newer
 ![The scan hub](docs/hub.png)
 
 Use several phones as scanners for one library at the same time.
-1. Connect each phone to that device in LAN Link.
+1. Connect each phone with **Connect a scanner** in the hub.
 2. Open **Scan hub** there and choose **Open the scanners**.
 3. Scan.
 

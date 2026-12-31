@@ -134,7 +134,7 @@ export class RafSettingTab extends PluginSettingTab {
           ? t("Install the LAN Link plugin on your devices to sync over Wi-Fi and scan with your phone.")
           : [
               sync.ready.length ? t`Connected to ${sync.ready.map((p) => p.name).join(", ")}.` : "",
-              ...sync.silent.map((p) => t`Connected to ${p.name}, but Raf isn't running there.`),
+              ...sync.silent.map((p) => t`Connected to ${p.name}, but Raf isn't running there or can't use this device.`),
             ].filter(Boolean).join(" ") || t("Not connected.")
       )
       .addButton((b) => b.setButtonText(sync.ready.length ? t("Sync now") : t("Connect")).onClick(() => (sync.ready.length ? plugin.syncNow() : sync.open())));
